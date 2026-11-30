@@ -2,7 +2,7 @@
 
 A powerful and user-friendly macOS application built with SwiftUI that serves as a GUI wrapper for `yt-dlp`. It allows users to download YouTube videos and convert them to MP3 by simply pasting the URL.
 
-![Version](https://img.shields.io/badge/version-2.6.6-blue.svg)
+![Version](https://img.shields.io/badge/version-2.6.7-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features  
@@ -30,7 +30,7 @@ A powerful and user-friendly macOS application built with SwiftUI that serves as
 - **Download Records**: Track all completed downloads in a dedicated section.
 - **Modern UI**: Clean sidebar layout with native macOS look and feel.
 - **Auto-setup**: Automatically detects and uses `yt-dlp` from Homebrew or Python pip.
-- **Cookie Support**: Uses Chrome cookies to access subscription feeds without manual login.
+- **Cookie Support**: Uses Chrome cookies to access subscription feeds and to pass YouTube's bot check when downloading.
 - **Weibo Support**: Handles Weibo short links (t.cn) and redirects automatically.
 - **Log Management**: 
   - Text selection support for copying log content.
@@ -53,7 +53,7 @@ Ensure you have the following installed on your Mac:
    ```bash
    brew install ffmpeg
    ```
-5. **Chrome Browser** (Required for YouTube subscription feature - must be logged into YouTube)
+5. **Chrome Browser** (Required for YouTube subscription feature and YouTube downloads - must be logged into YouTube)
 
 ## 📦 Dependencies
 
@@ -61,7 +61,7 @@ Ensure you have the following installed on your Mac:
 |------------|---------|---------|--------------|
 | yt-dlp | Latest | YouTube video downloader engine | `brew install yt-dlp` or `pip install yt-dlp` |
 | ffmpeg | Latest | Video/audio format conversion | `brew install ffmpeg` |
-| Chrome | Any | Cookie extraction for YouTube subscriptions | [Download Chrome](https://www.google.com/chrome/) |
+| Chrome | Any | Cookie extraction for YouTube subscriptions and downloads | [Download Chrome](https://www.google.com/chrome/) |
 
 ### Swift Frameworks (Built-in)
 - **SwiftUI** - Modern declarative UI framework
@@ -182,7 +182,18 @@ Key Components:
 
 ## 📝 Version History
 
-### v2.6.6 (Current)
+### v2.6.7 (Current)
+- **Download Fix (`Sign in to confirm you're not a bot`)**:
+  - Replaced `player_client=android` with `--cookies-from-browser chrome` in the download command.
+  - yt-dlp skips the `android` client whenever cookies are supplied (`Skipping client "android" since it does not support cookies`), so the request stayed anonymous and YouTube answered with the bot-check error.
+  - Chrome cookies are optional only on paper: every client that accepts cookies (default, tv, ios, web_safari, mweb) still hit the n challenge failure, so no cookie-free path works at the moment.
+- **Player JS Variant Fix (`Requested format is not available`)**:
+  - Added `--extractor-args "youtube:player_js_variant=tv"` to the download command.
+  - The `main` player script breaks the bundled `yt-dlp-ejs` 0.8.0 solver (`a.addOnDisposeCallback is not a function`). Under the SABR-only streaming experiment that leaves every format without a URL, and yt-dlp aborts with `Requested format is not available`.
+  - Both Deno and Node runtimes fail identically, and `yt-dlp-ejs` 0.8.0 is already the latest release, so the player script itself has to be switched. The `tv` variant parses correctly and returns the full format list (up to 1080p).
+- **Version Bump**: All version references updated to 2.6.7.
+
+### v2.6.6
 - **Subscription Timestamp Fix**:
   - Added `--ignore-no-formats-error` to the batch video detail fetcher.
   - YouTube's SABR-only streaming experiment broke the `mweb` client: its n challenge could not be solved (the local Deno runtime fails on YouTube's player script with `a.addOnDisposeCallback is not a function`), so all https format URLs were skipped and only storyboard thumbnails remained.
@@ -415,9 +426,14 @@ Key Components:
   - The app automatically handles Weibo short links (t.cn) and redirects.
   - If issues persist, check the download logs for specific error messages.
 
-- **JS Challenge Errors?**
-  - yt-dlp needs a supported JavaScript runtime (Deno or Node) to solve YouTube's n challenge.
-  - If the log shows `n challenge solving failed`, install or update Deno: `brew install deno`.
+- **Download Fails with "Sign in to confirm you're not a bot"?**
+  - The download command passes `--cookies-from-browser chrome`, so Chrome must be installed and logged into YouTube.
+  - If macOS asks for Keychain or Full Disk Access, grant it — yt-dlp needs it to decrypt Chrome's cookie store.
+  - Reopen Chrome and visit YouTube once if the login session looks expired.
+
+- **Download Fails with "Requested format is not available"?**
+  - The download command passes `--extractor-args "youtube:player_js_variant=tv"` to work around a broken n challenge solver on the `main` player script.
+  - If it still appears, update yt-dlp (`brew upgrade yt-dlp`) and `yt-dlp-ejs`, and make sure Deno or Node is available.
   - Ensure you have an active internet connection when downloading.
 
 - **App Won't Start?**

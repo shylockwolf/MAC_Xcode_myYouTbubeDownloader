@@ -280,7 +280,7 @@ struct ContentView: View {
                 
                 Spacer()
                 
-                Text("v2.6.6")
+                Text("v2.6.7")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
             }
@@ -603,7 +603,9 @@ struct ContentView: View {
             return
         }
         
-        var command = "\"\(ytDlpPath)\" --extractor-args \"youtube:player_client=android\" --write-info-json"
+        // player_js_variant=tv：main 播放器脚本的 n challenge 求解失败（SABR 实验下格式 URL 丢失），
+        // tv 变体可正常解析；--cookies-from-browser chrome 用于通过 YouTube 的机器人校验
+        var command = "\"\(ytDlpPath)\" --cookies-from-browser chrome --extractor-args \"youtube:player_js_variant=tv\" --write-info-json"
         if convertToMp3 {
             command += " -x --audio-format mp3 --embed-thumbnail"
         }
