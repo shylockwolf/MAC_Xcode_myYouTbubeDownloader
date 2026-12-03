@@ -1,188 +1,88 @@
 # MyYouTubeDownloader
 
-A powerful and user-friendly macOS application built with SwiftUI that serves as a GUI wrapper for `yt-dlp`. It allows users to download YouTube videos and convert them to MP3 by simply pasting the URL.
+A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-2.6.7-blue.svg)
+![Version](https://img.shields.io/badge/version-3.0.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
-## ✨ Features  
+## ✨ Features
 
-- **Batch Downloading**: Support for inputting up to 12 video URLs simultaneously.
-- **Concurrent Downloads**: 3 parallel download channels for faster processing.
-- **Smart Status Indicators**: 
-  - Real-time progress monitoring for each download channel.
-  - Visual status icons for each video slot (ready, downloading, completed).
-- **Format Conversion**: 
-  - **Video**: Download best quality video.
-  - **MP3**: One-click toggle to convert videos to MP3 format with embedded thumbnails.
-- **YouTube Subscriptions**: 
-  - **One-click Fetching**: Quickly fetch recent videos from your YouTube subscriptions.
-  - **Flexible Time Ranges**: Filter videos from the last 12, 24, 36, or 48 hours.
-  - **One-Click Download**: Automatically fetch, filter, and download all subscription videos in one click.
-  - **Scheduled Download**: Set a daily schedule to automatically fetch and download subscription videos.
-  - **Direct Add**: Add subscription videos to the download queue with one click.
-  - **Video Details**: View title, channel, publish time, duration, and direct links.
-  - **Batch Copy**: Copy all subscription video URLs to clipboard at once.
-- **Smart File Naming**: 
-  - Downloaded files automatically prefixed with time difference (e.g., `3H_视频标题.mp4`).
-  - The prefix shows the hours between video publish time and download time.
-- **Live Logs**: Real-time command execution logs with auto-scrolling terminal-like interface.
-- **Download Records**: Track all completed downloads in a dedicated section.
-- **Modern UI**: Clean sidebar layout with native macOS look and feel.
-- **Auto-setup**: Automatically detects and uses `yt-dlp` from Homebrew or Python pip.
-- **Cookie Support**: Uses Chrome cookies to access subscription feeds and to pass YouTube's bot check when downloading.
-- **Weibo Support**: Handles Weibo short links (t.cn) and redirects automatically.
-- **Log Management**: 
-  - Text selection support for copying log content.
-  - Retains up to 500 lines of download history.
-  - Copy logs to clipboard with one click.
+- **One Mac window** brings together Downloads, YouTube Subscriptions, and Scheduled Downloads. The collapsible inspector shows details, progress, and logs for the selected item.
+- **Batch queue** accepts one link per line and runs up to three downloads at once. Select multiple items to start, abandon, or remove them together. Completed items are available for the current session.
+- **Video and MP3** output supports thumbnail embedding for MP3 when a thumbnail is available. Weibo short links can be expanded automatically.
+- **Subscription browsing** supports 12-, 24-, 36-, and 48-hour windows, per-video queueing, and one-click download of confirmed results.
+- **Scheduled downloads** can run daily while the app is running, including with its window closed. A missed run can catch up later the same day, using the original scheduled time as the filter reference.
+- **File protection** keeps existing files on name collisions and adds a numeric suffix to the new file. Exact publication times can produce an elapsed-hours filename prefix such as `3H_`.
+- **Fetch diagnostics** show the time window, each checked video's publication-time source and filter result, and yt-dlp messages in a copyable viewer.
 
-## 🛠 Prerequisites
+## 🛠 Requirements and installation
 
-Ensure you have the following installed on your Mac:
+- macOS 15.6 or later.
+- `yt-dlp` for extraction and downloads, and `ffmpeg` for media merging and MP3 conversion. Both are available through Homebrew.
 
-1. **macOS 15.6+**
-2. **Homebrew** (Package Manager)
-3. **yt-dlp** (Core downloader engine)
-   ```bash
-   brew install yt-dlp
-   # Or via Python pip
-   pip install yt-dlp
-   ```
-4. **ffmpeg** (Required for format merging and audio conversion)
-   ```bash
-   brew install ffmpeg
-   ```
-5. **Chrome Browser** (Required for YouTube subscription feature and YouTube downloads - must be logged into YouTube)
+  ```bash
+  brew install yt-dlp ffmpeg
+  ```
 
-## 📦 Dependencies
+- Google Chrome signed in to YouTube for YouTube subscriptions and downloads.
+- Xcode to build from source. Open `myYouTbubeDownloader.xcodeproj` and press **⌘R**.
 
-| Dependency | Version | Purpose | Installation |
-|------------|---------|---------|--------------|
-| yt-dlp | Latest | YouTube video downloader engine | `brew install yt-dlp` or `pip install yt-dlp` |
-| ffmpeg | Latest | Video/audio format conversion | `brew install ffmpeg` |
-| Chrome | Any | Cookie extraction for YouTube subscriptions and downloads | [Download Chrome](https://www.google.com/chrome/) |
+The app looks for `yt-dlp` in Homebrew locations, system locations, installed Python framework versions, and the shell's PATH.
 
-### Swift Frameworks (Built-in)
-- **SwiftUI** - Modern declarative UI framework
-- **Combine** - Reactive programming for async operations
-- **Foundation** - Core macOS APIs
-- **AppKit** - macOS-specific UI and system integration
+## 🚀 Usage
 
-### Installation Paths
-The application automatically searches for `yt-dlp` in the following locations:
-- `/Library/Frameworks/Python.framework/Versions/3.13/bin/yt-dlp` (Python pip)
-- `/opt/homebrew/bin/yt-dlp` (Homebrew on Apple Silicon)
-- `/usr/local/bin/yt-dlp` (Homebrew on Intel Mac)
-- System PATH (via `which yt-dlp`)
+### Downloads
 
-## 🏗️ Project Architecture
+1. Open **下载** (Downloads), then click **添加链接** (Add Links) or press **⌘L**.
+2. Paste one or more links, one per line, and choose **视频** (Video) or **MP3**.
+3. Select rows with **⌘** or **Shift**, then use **开始** (Start), **放弃** (Abandon), or **删除** (Delete) above the table or in the context menu. **开始全部** starts ready and abandoned items.
+4. Use the **检查器** (Inspector) to see a selected item's log, retry a failed item, or reveal its output in Finder.
 
-### File Structure
-```
-myYouTbubeDownloader/
-├── myYouTbubeDownloader/
-│   ├── myYouTbubeDownloader/
-│   │   ├── myYouTbubeDownloaderApp.swift    # App entry point
-│   │   ├── ContentView.swift                 # Main view with download UI
-│   │   ├── SubscriptionsView.swift           # Subscription management UI
-│   │   ├── Assets.xcassets/                  # App icons and assets
-│   │   └── Info.plist                        # App configuration
-│   └── myYouTbubeDownloader.xcodeproj/       # Xcode project file
-└── README.md
-```
+Files are saved to `Downloads`. Abandoning a task clears its temporary download files and keeps the row available to start from the beginning. Deleting a row also clears its temporary download files. Both actions preserve files already saved to `Downloads`. The app uses its own yt-dlp arguments for media downloads and skips the user's yt-dlp config files for those commands.
 
-### Key Components
+### YouTube subscriptions
 
-#### 1. **myYouTbubeDownloaderApp.swift**
-- Application entry point
-- Configures window resizability
-- Initializes ContentView as root view
+1. Open **YouTube 订阅**, choose a time range, then select **MP3** or **MP4** at the top of the page. The format applies to both individual additions and one-click downloads.
+2. Click **刷新** (Refresh) to browse results. Use the row's add button to queue a video, or choose **一键下载** (One-Click Download) next to the format selector to fetch and download confirmed results.
+3. Click **获取日志** (Fetch Log) beside the time selector to view or copy the details. This button is available with the inspector collapsed.
+4. Use **继续检查** (Continue Checking) for pending items or **重试失败项** (Retry Failed Items) for details that could not be confirmed. Both keep the original time window.
 
-#### 2. **ContentView.swift**
-Main download interface featuring:
-- **Task Management**: 12 video input slots with status tracking (4 columns × 3 rows)
-- **Concurrent Downloads**: 3 parallel download channels with independent logs
-- **Smart File Naming**: Downloaded files automatically prefixed with publish time difference (e.g., `3H_视频标题.mp4`)
-- **Download Records**: Tracks completed downloads with filenames
-- **Command Execution**: Handles yt-dlp process management
-- **URL Processing**: Handles Weibo short links and redirects
-- **Path Resolution**: Automatically detects yt-dlp installation
+The app reads the lightweight subscription feed first. It uses approximate dates to screen out clearly older candidates with a three-day buffer, then checks up to **75 video details per pass**. The final filter uses detail metadata and includes both ends of the elapsed-time window. A date without a time counts only when its entire UTC day falls inside the window. Future premieres are excluded. Pending items stay visible for continuation.
 
-Key Features:
-- Real-time log display with 500-line retention
-- Status indicators for each download slot
-- MP3 conversion toggle with thumbnail embedding
-- Cancel and exit functionality
-- Notification-based communication with subscription window
+For faster public video lookups, open **Settings** (**⌘,**) or **YouTube Data API 设置** in the subscription toolbar menu and save your YouTube Data API v3 key. The Mac stores it in Keychain. Use **验证密钥** to make a test request with the saved key and check the result before refreshing subscriptions. The app queries up to 50 public video IDs per API request and uses yt-dlp for missing metadata, unavailable videos, or API failures. The fetch log reports recognized API errors without revealing the key. The subscription feed still uses your existing Chrome session.
 
-#### 3. **SubscriptionsView.swift**
-YouTube subscription management featuring:
-- **Video List**: Displays fetched subscription videos
-- **Time Filtering**: Select videos from 12h/24h/36h/48h ranges
-- **Video Details**: View title, channel, publish time, and URL
-- **Batch Operations**: Copy all URLs or add to download queue
-- **Execution Logs**: Real-time fetch progress with copy support
+### Scheduled downloads
 
-Key Components:
-- `YouTubeSubscriptionsFetcher`: Fetches videos using yt-dlp with Chrome cookies
-- `VideoItem`: Data model for video information
-- `VideoListItem`: List item component with add button
-- `VideoDetailView`: Detailed view with action buttons
+Open **定时下载** (Scheduled Downloads) to enable the schedule and choose the daily time, shared subscription range, and output format. The page shows the next scheduled time and the previous scheduled time and status. Moving the schedule later in the same day can schedule another run that day. Scheduled runs queue the videos confirmed in that pass and surface any items still pending or needing a retry.
 
-### Data Flow
+## 🏗️ Project structure
 
-1. **Download Flow**:
-   ```
-   User Input URL → Add to Queue → Schedule Task → Execute yt-dlp → Monitor Progress → Complete → Update Records
-   ```
-
-2. **Subscription Flow**:
-   ```
-   Select Time → Click Start → Fetch via yt-dlp → Parse JSON → Display Videos → Add to Download Queue
-   ```
-
-3. **Notification System**:
-   - `.addURLToDownload`: Send URL from subscription to main window
-   - `.addURLResult`: Return add operation result
-   - `.cleanupSubscriptions`: Clean up Combine subscriptions
-
-### Threading Model
-- **Main Thread**: UI updates, state management
-- **Background Threads**: Process execution, log reading
-- **Combine Publishers**: Reactive data flow for subscriptions
-- **NotificationCenter**: Cross-window communication
-
-## 🚀 Installation & Usage
-
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/yourusername/myYouTbubeDownloader.git
-   ```
-
-2. **Open in Xcode**:
-   Double-click `myYouTbubeDownloader.xcodeproj`.
-
-3. **Build and Run**:
-   Press `Command + R` to launch the application.
-
-4. **How to Use**:
-   - Paste YouTube video URLs into the input fields (Video 1 to Video 12).
-   - Or click "**查看订阅**" (View Subscriptions) to fetch and add videos from your YouTube feed.
-   - In the subscription window:
-     - Select a time range (12h/24h/36h/48h) to filter recent videos.
-     - Click "**一键下载**" (One-Click Download) to automatically fetch, filter, and download all videos.
-     - Or click "**开始**" to manually fetch and select individual videos to add.
-   - Toggle "转换为 MP3 格式" if you want audio only.
-   - Click "**开始下载**" (Start Download).
-   - Watch the logs for progress in the 3 download channels.
-   - Files are saved to your `Downloads` folder with auto-generated names (e.g., `3H_视频标题.mp4`).
-   - Use "**取消下载**" (Cancel Download) to stop ongoing downloads.
-   - Use "**退出应用**" (Exit App) to close the application.
+| File | Responsibility |
+| --- | --- |
+| `myYouTbubeDownloaderApp.swift` | SwiftUI window and shared workspace state |
+| `ContentView.swift` | Sidebar, toolbar, download queue view, and inspector |
+| `DownloadQueue.swift` | Task states, concurrency, process execution, and progress |
+| `DownloadFiles.swift` | Staging, structured yt-dlp output, and collision-safe file placement |
+| `SubscriptionsView.swift` | Subscription, fetch log, and scheduled download interfaces |
+| `SubscriptionFetcher.swift` | Lightweight feed scan, bounded detail checks, continuation, and retry |
+| `YouTubeDataAPI.swift` and `YouTubeAPISettings.swift` | Batched public metadata lookups and Keychain settings |
+| `SubscriptionSchedule.swift` | Daily scheduling, wake catch-up, and run status |
+| `VideoPublication.swift` | Timestamp parsing and time-window decisions |
+| `YtDlpLocator.swift` | yt-dlp executable discovery |
+| `Info.plist` and `project.pbxproj` | Bundle settings, deployment target, and version |
 
 ## 📝 Version History
 
-### v2.6.7 (Current)
+### v3.0.0 (Current)
+
+- **Native workspace** unifies downloads, YouTube subscriptions, and scheduled downloads. The download queue supports bulk paste, live progress, and a collapsible inspector.
+- **Subscription filtering** uses a fixed elapsed-time window, validates publication metadata, and handles scheduled premieres and date-only entries.
+- **Bounded fetches and detailed logs** pre-screen clearly older feed entries, check up to 75 details per pass, and support separate continuation and retry. The fetch log is accessible directly from the subscription page.
+- **Daily scheduling** supports same-day catch-up after wake, persisted schedule settings, and next-run and last-run status.
+- **Safer downloads** invoke yt-dlp directly, identify finished files through structured output, and preserve existing files on name collisions. Queue deduplication applies to live work, with completed downloads shown for the current session.
+
+### v2.6.7
+
 - **Download Fix (`Sign in to confirm you're not a bot`)**:
   - Replaced `player_client=android` with `--cookies-from-browser chrome` in the download command.
   - yt-dlp skips the `android` client whenever cookies are supplied (`Skipping client "android" since it does not support cookies`), so the request stayed anonymous and YouTube answered with the bot-check error.
@@ -392,58 +292,15 @@ Key Components:
 
 ## ⚠️ Troubleshooting
 
-- **Download Fails?** 
-  Check the "下载日志" (Download Log) on the right side for detailed error messages.
+- **A download fails.** Select the item in **下载** and open **检查器** to read **下载日志** (Download Log). If saving fails and staging files remain, the log identifies their location.
+- **YouTube asks you to sign in.** Check that Chrome is signed in to YouTube and that yt-dlp can read its cookies. If the log reports a locked cookie store, quit Chrome and try again.
+- **Subscription results are incomplete.** Open **获取日志** to see publication metadata, filter decisions, and yt-dlp diagnostics. Use **继续检查** for pending entries and **重试失败项** for failed detail lookups.
+- **A YouTube format is unavailable.** Check the yt-dlp error and verify that yt-dlp and ffmpeg are installed. The app uses the `tv` player-script variant for media downloads and requests subscription metadata even when no download formats are available.
+- **A scheduled run was missed.** The app checks for a missed run on wake or startup. It can catch up on the same calendar day.
+- **The app fails to start.** Confirm the Mac runs macOS 15.6 or later and rebuild in Xcode.
 
-- **"Command not found"?** 
-  The application automatically searches for `yt-dlp` in multiple locations:
-  - `/Library/Frameworks/Python.framework/Versions/3.13/bin/yt-dlp` (Python pip)
-  - `/opt/homebrew/bin/yt-dlp` (Homebrew on Apple Silicon)
-  - `/usr/local/bin/yt-dlp` (Homebrew on Intel Mac)
-  - System PATH (via `which yt-dlp`)
-  
-  If you still encounter issues, install yt-dlp using:
-  ```bash
-  # Via Homebrew
-  brew install yt-dlp
-  
-  # Or via Python pip
-  pip install yt-dlp
-  ```
-
-- **Subscription Fetch Fails?**
-  - Make sure Chrome browser is installed and you're logged into YouTube.
-  - Close all Chrome windows before fetching subscriptions.
-  - Check that cookies are accessible.
-  - Verify yt-dlp is properly installed and accessible.
-
-- **Subscription Videos Show No Publish Time?**
-  - YouTube periodically enables the SABR-only streaming experiment, which can leave the `mweb` client with storyboard thumbnails only and no video/audio formats.
-  - The batch detail fetcher passes `--ignore-no-formats-error` so yt-dlp still returns the metadata JSON (`timestamp` / `upload_date`) even when no downloadable format exists.
-  - Update yt-dlp to the latest version and make sure a supported JavaScript runtime (Deno or Node) is available for n challenge solving.
-
-- **Weibo Videos Not Downloading?**
-  - The app automatically handles Weibo short links (t.cn) and redirects.
-  - If issues persist, check the download logs for specific error messages.
-
-- **Download Fails with "Sign in to confirm you're not a bot"?**
-  - The download command passes `--cookies-from-browser chrome`, so Chrome must be installed and logged into YouTube.
-  - If macOS asks for Keychain or Full Disk Access, grant it — yt-dlp needs it to decrypt Chrome's cookie store.
-  - Reopen Chrome and visit YouTube once if the login session looks expired.
-
-- **Download Fails with "Requested format is not available"?**
-  - The download command passes `--extractor-args "youtube:player_js_variant=tv"` to work around a broken n challenge solver on the `main` player script.
-  - If it still appears, update yt-dlp (`brew upgrade yt-dlp`) and `yt-dlp-ejs`, and make sure Deno or Node is available.
-  - Ensure you have an active internet connection when downloading.
-
-- **App Won't Start?**
-  - Ensure you're running macOS 15.6 or later.
-  - Check that all required permissions are granted in System Preferences.
-
-- **Memory/Performance Issues?**
-  - The app limits log retention to 500 lines per download channel.
-  - Old logs are automatically removed when the limit is exceeded.
+The download log retains the latest 500 lines per task. The subscription log retains the latest 1,000 lines in the current session.
 
 ## 📄 License
 
-[MIT License](LICENSE)
+MIT License.

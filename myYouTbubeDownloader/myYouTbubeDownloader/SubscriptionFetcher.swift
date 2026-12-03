@@ -1,0 +1,508 @@
+import Combine
+import Foundation
+
+// MARK: - 视频项模型
+nonisolated struct VideoItem: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let channel: String
+    let url: String
+    let publication: VideoPublication?
+    let liveStatus: String?
+    let duration: String
+    var thumbnailURL: URL?
+
+    func publishTime(relativeTo reference: Date, compact: Bool = false) -> String {
+        guard let publication else { return "未知时间" }
+        let time: String
+        if compact, let exactDate = publication.exactDate {
+            if Calendar.current.isDate(exactDate, inSameDayAs: reference) {
+                time = exactDate.formatted(date: .omitted, time: .shortened)
+            } else {
+                time = exactDate.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+            }
+        } else {
+            time = publication.displayText
+        }
+        guard let elapsed = publication.hoursAgo(relativeTo: reference) else { return time }
+        return "\(time) · \(elapsed)"
+    }
+
+    static func durationText(_ seconds: Int) -> String {
+        let hours = seconds / 3600
+        let minutes = seconds / 60 % 60
+        let secondsText = String(format: "%02d", seconds % 60)
+        if hours > 0 {
+            return "\(hours):\(String(format: "%02d", minutes)):\(secondsText)"
+        }
+        return "\(minutes):\(secondsText)"
+    }
+}
+
+nonisolated struct SubscriptionFetchResult: Sendable {
+    let videos: [VideoItem]
+    let failedDetails: [VideoItem]
+    let pendingDetails: [VideoItem]
+    let window: ClosedRange<Date>
+}
+
+// MARK: - YouTube订阅获取器
+@MainActor
+class YouTubeSubscriptionsFetcher: ObservableObject {
+    static let shared = YouTubeSubscriptionsFetcher()
+
+    @Published private(set) var logs: [String] = []
+    private var currentRequest: FetchRequest?
+    private nonisolated static let detailPassSize = 75
+
+    private init() {}
+
+    func cancel() {
+        currentRequest?.cancel()
+        currentRequest = nil
+    }
+
+    func fetchVideos(hours: Int, referenceTime: Date = Date()) -> AnyPublisher<SubscriptionFetchResult, Error> {
+        let window = referenceTime.addingTimeInterval(-Double(hours) * 3600)...referenceTime
+        return fetch(window: window, retrying: nil)
+    }
+
+    func retryDetails(_ result: SubscriptionFetchResult) -> AnyPublisher<SubscriptionFetchResult, Error> {
+        fetch(window: result.window, retrying: result)
+    }
+
+    func continueChecking(_ result: SubscriptionFetchResult) -> AnyPublisher<SubscriptionFetchResult, Error> {
+        fetch(window: result.window, retrying: result, continuePending: true)
+    }
+
+    private func fetch(
+        window: ClosedRange<Date>,
+        retrying previous: SubscriptionFetchResult?,
+        continuePending: Bool = false
+    ) -> AnyPublisher<SubscriptionFetchResult, Error> {
+        cancel()
+        let request = FetchRequest()
+        currentRequest = request
+        if previous == nil { logs = [] }
+
+        let log: @Sendable (String) -> Void = { message in
+            DispatchQueue.main.async {
+                guard !request.isCancelled else { return }
+                self.logs.append(message)
+                if self.logs.count > 1000 {
+                    self.logs.removeFirst(self.logs.count - 1000)
+                }
+            }
+        }
+
+        return Future<SubscriptionFetchResult, Error> { promise in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let ytDlpPath = try YtDlpLocator.shared.locate()
+                    let dateFormatter = DateFormatter()
+                    dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+                    dateFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss XXX"
+                    log("筛选窗口 \(dateFormatter.string(from: window.lowerBound)) 至 \(dateFormatter.string(from: window.upperBound))")
+
+                    let candidates: [VideoItem]
+                    let pending: [VideoItem]
+                    let priorFailures: [VideoItem]
+                    if let previous, continuePending {
+                        candidates = Array(previous.pendingDetails.prefix(Self.detailPassSize))
+                        pending = Array(previous.pendingDetails.dropFirst(Self.detailPassSize))
+                        priorFailures = previous.failedDetails
+                        log("继续检查 \(candidates.count) 条视频详情")
+                    } else if let previous {
+                        candidates = Array(previous.failedDetails.prefix(Self.detailPassSize))
+                        pending = previous.pendingDetails
+                        priorFailures = Array(previous.failedDetails.dropFirst(Self.detailPassSize))
+                        log("重试 \(candidates.count) 条视频详情")
+                    } else {
+                        log("开始获取 YouTube 订阅列表")
+                        (candidates, pending) = try self.fetchFeed(
+                            path: ytDlpPath, since: window.lowerBound, request: request, log: log
+                        )
+                        priorFailures = []
+                    }
+
+                    let details = try self.fetchDetails(for: candidates, path: ytDlpPath, request: request, log: log)
+                    let checkedAt = Date()
+                    let eligible = details.videos.filter { video in
+                        let label = "「\(video.title)」[\(video.id)]"
+                        let time = video.publication.map { publication in
+                            let displayed = publication.exactDate.map { dateFormatter.string(from: $0) }
+                                ?? publication.displayText
+                            return "\(displayed)（\(publication.source)）"
+                        } ?? "发布时间未知"
+                        if video.liveStatus == "is_upcoming" {
+                            log("跳过 \(label) · \(time) · 尚未开播")
+                            return false
+                        }
+                        guard let publication = video.publication else { return false }
+                        if publication.isWithin(window) {
+                            let elapsed = publication.hoursAgo(relativeTo: checkedAt).map { " · \($0)" } ?? ""
+                            log("纳入 \(label) · \(time)\(elapsed) · 在筛选窗口内")
+                            return true
+                        }
+                        let reason: String
+                        if publication.end != nil, publication.overlaps(window) {
+                            reason = "仅日期，与窗口部分重叠"
+                        } else {
+                            reason = publication.start > window.upperBound ? "晚于窗口结束" : "早于窗口开始"
+                        }
+                        log("跳过 \(label) · \(time) · \(reason)")
+                        return false
+                    }
+                    let merged = (previous?.videos ?? []) + eligible
+                    let sorted = merged.sorted {
+                        ($0.publication?.start ?? .distantPast) > ($1.publication?.start ?? .distantPast)
+                    }
+                    let failed = priorFailures + details.failed
+                    let result = SubscriptionFetchResult(
+                        videos: sorted, failedDetails: failed, pendingDetails: pending, window: window
+                    )
+                    log("确认 \(sorted.count) 条视频，\(failed.count) 条详情待重试，\(pending.count) 条待检查")
+                    if !request.isCancelled { promise(.success(result)) }
+                } catch {
+                    guard !request.isCancelled else { return }
+                    log("获取失败：\(error.localizedDescription)")
+                    promise(.failure(error))
+                }
+            }
+        }
+        .eraseToAnyPublisher()
+    }
+
+    private nonisolated func fetchFeed(
+        path: String, since cutoff: Date, request: FetchRequest, log: (String) -> Void
+    ) throws -> (candidates: [VideoItem], pending: [VideoItem]) {
+        let feed = try request.run(
+            path: path,
+            arguments: [
+                "--cookies-from-browser", "chrome",
+                "--extractor-args", "youtube:player_client=mweb",
+                "--extractor-args", "youtubetab:approximate_date",
+                "--dump-json", "--skip-download", "--flat-playlist",
+                "https://www.youtube.com/feed/subscriptions"
+            ],
+            timeout: 300,
+            log: log
+        )
+        log("订阅列表进程退出状态 \(feed.status)")
+        guard feed.status == 0 else {
+            throw FetchError.feedFailed(feed.diagnostics.isEmpty ? "退出状态 \(feed.status)" : feed.diagnostics)
+        }
+
+        var seenIDs = Set<String>()
+        var dated: [VideoItem] = []
+        var undated: [VideoItem] = []
+        var oldCount = 0
+        // The flat-feed timestamp comes from rounded ages such as “2 days ago”.
+        // Keep a three-day buffer and use only detail metadata for final decisions.
+        let oldCutoff = cutoff.addingTimeInterval(-3 * 86_400)
+        for json in jsonLines(feed.output) {
+            guard let id = json["id"] as? String, !id.isEmpty,
+                  let title = json["title"] as? String,
+                  let url = json["webpage_url"] as? String ?? json["url"] as? String,
+                  seenIDs.insert(id).inserted else { continue }
+            let liveStatus = json["live_status"] as? String
+            let release = VideoPublication.unixDate(json["release_timestamp"])
+            let estimated = VideoPublication.unixDate(json["timestamp"])
+            let hint = release ?? estimated
+            if let hint, hint < oldCutoff, estimated.map({ $0 < oldCutoff }) ?? true,
+               liveStatus != "is_live", liveStatus != "is_upcoming", liveStatus != "post_live" {
+                oldCount += 1
+                continue
+            }
+            let publication = release.map { VideoPublication(start: $0, end: nil, source: "release_timestamp") }
+            let video = VideoItem(
+                id: id,
+                title: title,
+                channel: json["uploader"] as? String ?? json["channel"] as? String ?? "未知频道",
+                url: url,
+                publication: publication,
+                liveStatus: liveStatus,
+                duration: formatDuration(json["duration"]) ?? "未知时长",
+                thumbnailURL: thumbnail(in: json)
+            )
+            if hint == nil {
+                undated.append(video)
+            } else {
+                dated.append(video)
+            }
+        }
+        if !feed.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, seenIDs.isEmpty {
+            throw FetchError.feedFailed("无法解析视频列表")
+        }
+
+        let ordered = dated + undated
+        let first = Array(ordered.prefix(Self.detailPassSize))
+        let pending = Array(ordered.dropFirst(Self.detailPassSize))
+        log("轻量列表 \(seenIDs.count) 条，预筛明显过旧 \(oldCount) 条")
+        log("本轮获取 \(first.count) 条详情，其中 \(max(0, first.count - dated.count)) 条日期未知，剩余 \(pending.count) 条待检查")
+        return (first, pending)
+    }
+
+    private nonisolated func fetchDetails(
+        for videos: [VideoItem],
+        path: String,
+        request: FetchRequest,
+        log: (String) -> Void
+    ) throws -> (videos: [VideoItem], failed: [VideoItem]) {
+        guard !videos.isEmpty else { return ([], []) }
+        var enriched: [VideoItem] = []
+        var failed: [VideoItem] = []
+        var needsDetails = videos
+        let apiKey: String?
+        do {
+            apiKey = try YouTubeAPIKeyStore.load()
+        } catch {
+            log("无法读取钥匙串中的 YouTube API 密钥，详情查询将使用 yt-dlp")
+            apiKey = nil
+        }
+        if let apiKey {
+            let session = YouTubeDataAPI.makeSession()
+            defer { session.finishTasksAndInvalidate() }
+            (enriched, needsDetails) = try YouTubeDataAPI(apiKey: apiKey).enrich(
+                videos, send: { try request.run($0, session: session) }, log: log
+            )
+        }
+
+        let batchSize = 25
+        for start in stride(from: 0, to: needsDetails.count, by: batchSize) {
+            let end = min(start + batchSize, needsDetails.count)
+            let batch = needsDetails[start..<end]
+            log("获取视频详情 \(start + 1)–\(end) / \(needsDetails.count)")
+            let urls = batch.map { "https://www.youtube.com/watch?v=\($0.id)" }
+            let details: [[String: Any]]
+            do {
+                let result = try request.run(
+                    path: path,
+                    arguments: [
+                        "--cookies-from-browser", "chrome",
+                        "--extractor-args", "youtube:player_client=mweb",
+                        "--ignore-no-formats-error", "--dump-json", "--skip-download",
+                        "--ignore-errors", "--no-playlist",
+                        "--socket-timeout", "15", "--retries", "1"
+                    ] + urls,
+                    timeout: Double(batch.count * 15 + 15),
+                    log: log
+                )
+                details = jsonLines(result.output)
+                if result.status != 0 {
+                    log("详情进程退出状态 \(result.status)，将保留已返回的详情")
+                }
+            } catch {
+                if request.isCancelled { throw error }
+                log("本批详情获取失败（\(batch.count) 条）：\(error.localizedDescription)")
+                failed.append(contentsOf: batch)
+                continue
+            }
+
+            var detailByID: [String: [String: Any]] = [:]
+            for detail in details {
+                if let id = detail["id"] as? String { detailByID[id] = detail }
+            }
+            var matched = 0
+            for video in batch {
+                guard let detail = detailByID[video.id] else {
+                    log("待重试「\(video.title)」[\(video.id)] · 未返回详情")
+                    failed.append(video)
+                    continue
+                }
+                matched += 1
+                let liveStatus = detail["live_status"] as? String ?? video.liveStatus
+                let detailsPublication = VideoPublication.resolve(detail, liveStatus: liveStatus)
+                let publication = video.publication?.preferred(over: detailsPublication) ?? detailsPublication
+                let updated = VideoItem(
+                    id: video.id,
+                    title: video.title,
+                    channel: detail["uploader"] as? String ?? detail["channel"] as? String ?? video.channel,
+                    url: video.url,
+                    publication: publication,
+                    liveStatus: liveStatus,
+                    duration: formatDuration(detail["duration"]) ?? video.duration,
+                    thumbnailURL: thumbnail(in: detail) ?? video.thumbnailURL
+                )
+                if publication == nil, liveStatus != "is_upcoming" {
+                    log("待重试「\(video.title)」[\(video.id)] · 缺少可用发布时间")
+                    failed.append(updated)
+                } else {
+                    enriched.append(updated)
+                }
+            }
+            log("已匹配 \(matched)/\(batch.count) 条视频详情")
+        }
+        return (enriched, failed)
+    }
+
+    private nonisolated func thumbnail(in json: [String: Any]) -> URL? {
+        let thumbnails = json["thumbnails"] as? [[String: Any]]
+        guard let address = json["thumbnail"] as? String ?? thumbnails?.last?["url"] as? String,
+              let url = URL(string: address), url.scheme == "https" else { return nil }
+        return url
+    }
+
+    private nonisolated func jsonLines(_ output: String) -> [[String: Any]] {
+        output.split(separator: "\n").compactMap { line in
+            try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+        }
+    }
+
+    private nonisolated func formatDuration(_ value: Any?) -> String? {
+        guard let number = value as? NSNumber, let seconds = Int(exactly: number.doubleValue.rounded(.towardZero)),
+              seconds >= 0 else { return nil }
+        return VideoItem.durationText(seconds)
+    }
+
+    private nonisolated enum FetchError: LocalizedError {
+        case feedFailed(String)
+        case timedOut
+
+        var errorDescription: String? {
+            switch self {
+            case .feedFailed(let detail): return "订阅获取失败：\(detail)"
+            case .timedOut: return "yt-dlp 获取数据超时"
+            }
+        }
+    }
+
+    private nonisolated final class FetchRequest: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        private var process: Process?
+        private var networkTask: URLSessionDataTask?
+
+        var isCancelled: Bool {
+            lock.withLock { cancelled }
+        }
+
+        func cancel() {
+            lock.withLock {
+                cancelled = true
+                if let process, process.isRunning { process.terminate() }
+                networkTask?.cancel()
+            }
+        }
+
+        func run(_ request: URLRequest, session: URLSession) throws -> (Data, HTTPURLResponse) {
+            let response = NetworkResponse()
+            let finished = DispatchSemaphore(value: 0)
+            let task = session.dataTask(with: request) { data, urlResponse, error in
+                if let error {
+                    response.set(.failure(error))
+                } else if let data, let urlResponse = urlResponse as? HTTPURLResponse {
+                    response.set(.success((data, urlResponse)))
+                } else {
+                    response.set(.failure(URLError(.badServerResponse)))
+                }
+                finished.signal()
+            }
+            try lock.withLock {
+                if cancelled { throw CancellationError() }
+                networkTask = task
+                task.resume()
+            }
+            defer { lock.withLock { networkTask = nil } }
+
+            let wait = finished.wait(timeout: .now() + 15)
+            if isCancelled { throw CancellationError() }
+            if wait == .timedOut {
+                task.cancel()
+                throw URLError(.timedOut)
+            }
+            return try response.get()
+        }
+
+        func run(
+            path: String,
+            arguments: [String],
+            timeout: TimeInterval,
+            log: (String) -> Void
+        ) throws -> (output: String, diagnostics: String, status: Int32) {
+            // Keep stdout intact through process exit, including the final JSON line.
+            let files = FileManager.default
+            let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try files.createDirectory(at: directory, withIntermediateDirectories: false)
+            defer { try? files.removeItem(at: directory) }
+
+            let stdout = directory.appendingPathComponent("stdout")
+            let stderr = directory.appendingPathComponent("stderr")
+            try Data().write(to: stdout)
+            try Data().write(to: stderr)
+            let outputHandle = try FileHandle(forWritingTo: stdout)
+            defer { try? outputHandle.close() }
+            let errorHandle = try FileHandle(forWritingTo: stderr)
+            defer { try? errorHandle.close() }
+            let diagnosticReader = try FileHandle(forReadingFrom: stderr)
+            defer { try? diagnosticReader.close() }
+            var pendingDiagnostics = Data()
+            var lastDiagnostic = ""
+
+            func readDiagnostics(final: Bool = false) throws {
+                if let data = try diagnosticReader.readToEnd() { pendingDiagnostics.append(data) }
+                let pieces = pendingDiagnostics.split(separator: 10, omittingEmptySubsequences: false)
+                let lines = final ? pieces[...] : pieces.dropLast()
+                pendingDiagnostics = final ? Data() : pieces.last.map { Data($0) } ?? Data()
+                for bytes in lines {
+                    let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !line.isEmpty else { continue }
+                    lastDiagnostic = String(line.prefix(900))
+                    log("[yt-dlp] \(lastDiagnostic)")
+                }
+            }
+
+            let finished = DispatchSemaphore(value: 0)
+            let command = Process()
+            command.executableURL = URL(fileURLWithPath: path)
+            command.arguments = arguments
+            command.standardOutput = outputHandle
+            command.standardError = errorHandle
+            var environment = ProcessInfo.processInfo.environment
+            environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
+            environment["HOME"] = NSHomeDirectory()
+            command.environment = environment
+            command.terminationHandler = { _ in finished.signal() }
+
+            try lock.withLock {
+                if cancelled { throw CancellationError() }
+                try command.run()
+                process = command
+            }
+            defer {
+                lock.withLock {
+                    if command.isRunning { command.terminate() }
+                    process = nil
+                }
+            }
+
+            let deadline = DispatchTime.now() + timeout
+            while finished.wait(timeout: min(deadline, .now() + 1)) == .timedOut {
+                try readDiagnostics()
+                if DispatchTime.now() >= deadline {
+                    throw FetchError.timedOut
+                }
+            }
+            if isCancelled { throw CancellationError() }
+            try readDiagnostics(final: true)
+            let output = try String(contentsOf: stdout, encoding: .utf8)
+            return (output, lastDiagnostic, command.terminationStatus)
+        }
+
+        private final class NetworkResponse: @unchecked Sendable {
+            private let lock = NSLock()
+            private var result: Result<(Data, HTTPURLResponse), Error>?
+
+            func set(_ response: Result<(Data, HTTPURLResponse), Error>) {
+                lock.withLock { result = response }
+            }
+
+            func get() throws -> (Data, HTTPURLResponse) {
+                try lock.withLock {
+                    guard let result else { throw URLError(.badServerResponse) }
+                    return try result.get()
+                }
+            }
+        }
+    }
+}

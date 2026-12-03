@@ -1,6 +1,6 @@
 import Foundation
 
-class YtDlpLocator {
+nonisolated class YtDlpLocator {
     static let shared = YtDlpLocator()
     
     private let fileManager = FileManager.default
@@ -31,7 +31,7 @@ class YtDlpLocator {
             return cachedPath
         }
         
-        if let cachedPath = UserDefaults.standard.string(forKey: userDefaultsKey) {
+        if UserDefaults.standard.string(forKey: userDefaultsKey) != nil {
             UserDefaults.standard.removeObject(forKey: userDefaultsKey)
         }
         
