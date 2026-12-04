@@ -2,14 +2,14 @@
 
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-3.0.0-blue.svg)
+![Version](https://img.shields.io/badge/version-3.0.1-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features
 
 - **One Mac window** brings together Downloads, YouTube Subscriptions, and Scheduled Downloads. The collapsible inspector shows details, progress, and logs for the selected item.
 - **Batch queue** accepts one link per line and runs up to three downloads at once. Select multiple items to start, abandon, or remove them together. Completed items are available for the current session.
-- **Video and MP3** output supports thumbnail embedding for MP3 when a thumbnail is available. Weibo short links can be expanded automatically.
+- **Video and MP3** output supports thumbnail embedding for MP3 when a thumbnail is available. Weibo short links can be expanded automatically, and Bilibili links are retried over a direct connection when the server rejects the request.
 - **Subscription browsing** supports 12-, 24-, 36-, and 48-hour windows, per-video queueing, and one-click download of confirmed results.
 - **Scheduled downloads** can run daily while the app is running, including with its window closed. A missed run can catch up later the same day, using the original scheduled time as the filter reference.
 - **File protection** keeps existing files on name collisions and adds a numeric suffix to the new file. Exact publication times can produce an elapsed-hours filename prefix such as `3H_`.
@@ -73,7 +73,15 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 
 ## 📝 Version History
 
-### v3.0.0 (Current)
+### v3.0.1 (Current)
+
+- **Site-aware download requests**: the Chrome cookie flag is now applied per attempt instead of always. YouTube and other sites keep using the Chrome session, while Weibo links are first requested anonymously and only fall back to the Chrome session when the public request fails.
+- **Bilibili HTTP 412 recovery**: when Bilibili answers with `HTTP Error 412`, the app retries the download without cookies over a direct connection (`--proxy ""`), which avoids the blocked request path.
+- **Weibo redirect parsing**: the `passport.weibo.com` redirect target is now read as a proper query parameter and accepted only when it points at an HTTP(S) Weibo address, so the download no longer receives the visitor page.
+- **Reliable error output**: the process wrapper waits briefly for the final stderr lines before closing the pipe, so the last yt-dlp error is no longer dropped from the download log.
+- **Version Bump**: All version references updated to 3.0.1.
+
+### v3.0.0
 
 - **Native workspace** unifies downloads, YouTube subscriptions, and scheduled downloads. The download queue supports bulk paste, live progress, and a collapsible inspector.
 - **Subscription filtering** uses a fixed elapsed-time window, validates publication metadata, and handles scheduled premieres and date-only entries.
@@ -296,6 +304,8 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 - **YouTube asks you to sign in.** Check that Chrome is signed in to YouTube and that yt-dlp can read its cookies. If the log reports a locked cookie store, quit Chrome and try again.
 - **Subscription results are incomplete.** Open **获取日志** to see publication metadata, filter decisions, and yt-dlp diagnostics. Use **继续检查** for pending entries and **重试失败项** for failed detail lookups.
 - **A YouTube format is unavailable.** Check the yt-dlp error and verify that yt-dlp and ffmpeg are installed. The app uses the `tv` player-script variant for media downloads and requests subscription metadata even when no download formats are available.
+- **A Weibo download fails.** The app first requests the video anonymously and then retries with the Chrome session, so the log shows a fallback attempt when the public request is rejected.
+- **A Bilibili download is blocked with HTTP 412.** The app retries automatically over a direct connection without cookies. The log records the retry.
 - **A scheduled run was missed.** The app checks for a missed run on wake or startup. It can catch up on the same calendar day.
 - **The app fails to start.** Confirm the Mac runs macOS 15.6 or later and rebuild in Xcode.
 

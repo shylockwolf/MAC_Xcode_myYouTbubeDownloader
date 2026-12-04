@@ -23,10 +23,13 @@ nonisolated struct DownloadFiles {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     }
 
-    func arguments(url: String, format: DownloadFormat, singleVideo: Bool) -> [String] {
+    func arguments(
+        url: String, format: DownloadFormat, singleVideo: Bool, useBrowserCookies: Bool = true,
+        directConnection: Bool = false
+    ) -> [String] {
         let fields = "%(.{filepath,timestamp,release_timestamp,upload_date,release_date,published,live_status})j"
         var arguments = [
-            "--ignore-config", "--cookies-from-browser", "chrome",
+            "--ignore-config",
             "--extractor-args", "youtube:player_js_variant=tv",
             "--no-overwrites", "--no-continue", "--part", "--no-simulate", "--progress", "--newline",
             "--print", "before_dl:\(DownloadProcessMessage.titlePrefix)%(title)j",
@@ -34,6 +37,8 @@ nonisolated struct DownloadFiles {
             "--no-quiet",
             "--print-to-file", "after_move:\(fields)", reportName
         ]
+        if directConnection { arguments += ["--proxy", ""] }
+        if useBrowserCookies { arguments += ["--cookies-from-browser", "chrome"] }
         if singleVideo { arguments.append("--no-playlist") }
         switch format {
         case .mp3:
@@ -44,6 +49,10 @@ nonisolated struct DownloadFiles {
             break
         }
         return arguments + ["--", url]
+    }
+
+    var isEmpty: Bool {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty) == true
     }
 
     func artifacts() throws -> [Artifact] {

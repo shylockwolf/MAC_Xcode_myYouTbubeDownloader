@@ -240,13 +240,27 @@ final class DownloadQueue: ObservableObject {
             let files = try DownloadFiles(destination: destination)
             workspaces[id] = files
             appendLog(url, to: id)
-            let status = try await runProcess(
-                path: path, directory: files.directory,
-                arguments: files.arguments(url: url, format: job.key.format, singleVideo: job.singleVideo),
-                id: id
-            )
+            func download(useBrowserCookies: Bool, directConnection: Bool = false) async throws -> (status: Int32, http412: Bool) {
+                try await runProcess(path: path, directory: files.directory, arguments: files.arguments(
+                    url: url, format: job.key.format, singleVideo: job.singleVideo,
+                    useBrowserCookies: useBrowserCookies, directConnection: directConnection
+                ), id: id)
+            }
+            let address = URL(string: url)
+            let isWeibo = address.map(Self.isWeiboURL) ?? false
+            var attempt = try await download(useBrowserCookies: !isWeibo)
+            if attempt.status != 0, files.isEmpty, !Task.isCancelled {
+                if isWeibo {
+                    appendLog("微博公开请求失败，尝试使用 Chrome 登录会话", to: id)
+                    attempt = try await download(useBrowserCookies: true)
+                } else if attempt.http412, address.map(Self.isBilibiliURL) == true {
+                    appendLog("B 站返回 HTTP 412，尝试公开直连", to: id)
+                    attempt = try await download(useBrowserCookies: false, directConnection: true)
+                }
+            }
             guard !Task.isCancelled else { return }
             let result = install(files, for: job)
+            let status = attempt.status
             if status == 0, result {
                 update(id) {
                     $0.status = .completed
@@ -295,12 +309,16 @@ final class DownloadQueue: ObservableObject {
         return complete && installed
     }
 
-    private func runProcess(path: String, directory: URL, arguments: [String], id: UUID) async throws -> Int32 {
-        try await withCheckedThrowingContinuation { continuation in
+    private func runProcess(
+        path: String, directory: URL, arguments: [String], id: UUID
+    ) async throws -> (status: Int32, http412: Bool) {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             let pipe = Pipe()
             let output = DownloadOutputLines()
             let exited = DispatchSemaphore(value: 0)
+            let outputEnded = DispatchSemaphore(value: 0)
             process.executableURL = URL(fileURLWithPath: path)
             process.currentDirectoryURL = directory
             process.arguments = arguments
@@ -319,6 +337,7 @@ final class DownloadQueue: ObservableObject {
                     guard self.processes[id] === process else { return }
                     self.receive(lines, for: id)
                 }
+                if data.isEmpty { outputEnded.signal() }
             }
             process.terminationHandler = { process in
                 exited.signal()
@@ -327,9 +346,13 @@ final class DownloadQueue: ObservableObject {
                         // The downloader can exit before its helpers finish shutting down.
                         kill(-group, SIGKILL)
                     }
+                }
+                // Wait briefly for the final stderr lines, even when yt-dlp exits immediately.
+                _ = outputEnded.wait(timeout: .now() + .milliseconds(500))
+                DispatchQueue.main.async {
                     handle.readabilityHandler = nil
                     self.receive(output.consume(Data(), atEOF: true), for: id)
-                    continuation.resume(returning: process.terminationStatus)
+                    continuation.resume(returning: (process.terminationStatus, output.receivedHTTP412))
                 }
             }
             do {
@@ -415,11 +438,24 @@ final class DownloadQueue: ObservableObject {
             }
         }
         if resolved.host?.lowercased() == "passport.weibo.com",
-           let range = resolved.absoluteString.range(of: "url=", options: .caseInsensitive) {
-            let encoded = String(resolved.absoluteString[range.upperBound...])
-            if !encoded.isEmpty { return encoded.removingPercentEncoding ?? encoded }
+           let target = URLComponents(url: resolved, resolvingAgainstBaseURL: false)?.queryItems?
+               .first(where: { $0.name.caseInsensitiveCompare("url") == .orderedSame })?.value,
+           let address = URL(string: target),
+           address.scheme == "https" || address.scheme == "http",
+           Self.isWeiboURL(address) {
+            resolved = address
         }
         return resolved == original ? input : resolved.absoluteString
+    }
+
+    private static func isWeiboURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "weibo.com" || host.hasSuffix(".weibo.com") || host == "weibo.cn" || host.hasSuffix(".weibo.cn")
+    }
+
+    private static func isBilibiliURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "bilibili.com" || host.hasSuffix(".bilibili.com")
     }
 }
 
@@ -458,6 +494,9 @@ nonisolated enum DownloadProcessMessage {
 private nonisolated final class DownloadOutputLines: @unchecked Sendable {
     private let lock = NSLock()
     private var remainder = Data()
+    private var http412 = false
+
+    var receivedHTTP412: Bool { lock.withLock { http412 } }
 
     func consume(_ incoming: Data, atEOF: Bool) -> [String] {
         lock.withLock {
@@ -465,9 +504,15 @@ private nonisolated final class DownloadOutputLines: @unchecked Sendable {
             let lines = remainder.split(separator: 10, omittingEmptySubsequences: false)
             let complete = atEOF ? lines[...] : lines.dropLast()
             remainder = atEOF ? Data() : lines.last.map(Data.init) ?? Data()
-            return complete.map {
+            let messages = complete.map {
                 String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .newlines)
             }.filter { !$0.isEmpty }
+            if messages.contains(where: {
+                $0.hasPrefix("ERROR:") && ($0.contains("HTTP Error 412") || $0.contains("Request is blocked by server (412)"))
+            }) {
+                http412 = true
+            }
+            return messages
         }
     }
 }
