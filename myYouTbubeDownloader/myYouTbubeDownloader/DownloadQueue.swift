@@ -92,7 +92,8 @@ final class DownloadQueue: ObservableObject {
             guard !url.isEmpty, url != "哔哩哔哩" else { return nil }
             let xiaohongshuURL = XiaohongshuLink.extract(from: url)
             let weChatChannelsURL = WeChatChannelsLink.extract(from: url)
-            url = xiaohongshuURL ?? weChatChannelsURL ?? BilibiliLink.extract(from: url) ?? url
+            let douyinURL = DouyinLink.extract(from: url)
+            url = xiaohongshuURL ?? weChatChannelsURL ?? douyinURL ?? BilibiliLink.extract(from: url) ?? url
             let title: String
             if let address = URL(string: url), !address.pathExtension.isEmpty {
                 title = address.deletingPathExtension().lastPathComponent
@@ -101,7 +102,8 @@ final class DownloadQueue: ObservableObject {
             }
             return DownloadItem(
                 url: url, key: DownloadKey(url: url, format: format),
-                publication: nil, singleVideo: xiaohongshuURL != nil || weChatChannelsURL != nil,
+                publication: nil,
+                singleVideo: xiaohongshuURL != nil || weChatChannelsURL != nil || douyinURL != nil,
                 title: title, status: .ready
             )
         }
@@ -245,31 +247,49 @@ final class DownloadQueue: ObservableObject {
             workspaces[id] = files
             appendLog(url, to: id)
 
-            // 视频号链接需要先换成带签名的媒体直链，并带上 CDN 校验所需的请求头。
+            // 视频号与抖音的链接都要先换成带签名的媒体直链，并带上 CDN 校验所需的请求头。
             var source: DownloadFiles.Source?
             var publication: VideoPublication?
             var infoJSON: URL?
-            let isWeChatChannels = URL(string: url).map(WeChatChannelsLink.matches) == true
-            if isWeChatChannels {
-                appendLog("正在解析视频号链接", to: id)
+            let address = URL(string: url)
+            let isWeChatChannels = address.map(WeChatChannelsLink.matches) == true
+            let isDouyin = address.map(DouyinLink.matches) == true
+            if isWeChatChannels || isDouyin {
+                appendLog(isWeChatChannels ? "正在解析视频号链接" : "正在解析抖音链接", to: id)
                 do {
-                    let video = try await WeChatChannels.resolve(url)
-                    let resolved = DownloadFiles.Source(
-                        referer: WeChatChannels.referer,
-                        userAgent: WeChatChannels.userAgent,
-                        mediaURL: video.mediaURL,
-                        title: video.title,
-                        coverURL: video.coverURL
-                    )
+                    let resolved: DownloadFiles.Source
+                    let publishedAt: Date?
+                    if isWeChatChannels {
+                        let video = try await WeChatChannels.resolve(url)
+                        resolved = DownloadFiles.Source(
+                            referer: WeChatChannels.referer,
+                            userAgent: WeChatChannels.userAgent,
+                            mediaURL: video.mediaURL,
+                            title: video.title,
+                            coverURL: video.coverURL
+                        )
+                        publishedAt = video.publishedAt
+                        appendLog("视频号解析成功：\(video.title)", to: id)
+                    } else {
+                        let video = try await DouyinResolver().resolve(url)
+                        resolved = DownloadFiles.Source(
+                            referer: "https://www.douyin.com/",
+                            userAgent: DouyinResolver.userAgent,
+                            mediaURL: video.mediaURL,
+                            title: video.title,
+                            coverURL: video.coverURL
+                        )
+                        publishedAt = video.publishedAt
+                        appendLog("抖音解析成功：\(video.title)", to: id)
+                    }
                     // 写进 info.json 后 yt-dlp 才能把封面嵌进 MP3。
-                    try resolved.writeInfoJSON(to: files.infoJSONURL)
+                    try resolved.writeInfoJSON(to: files.infoJSONURL, identifier: isDouyin ? "douyin" : "wechatchannels")
                     source = resolved
                     infoJSON = files.infoJSONURL
-                    if let publishedAt = video.publishedAt {
+                    if let publishedAt {
                         publication = VideoPublication(start: publishedAt, end: nil, source: "timestamp")
                     }
-                    update(id) { $0.title = video.title }
-                    appendLog("视频号解析成功：\(video.title)", to: id)
+                    update(id) { $0.title = resolved.title }
                 } catch {
                     appendLog(error.localizedDescription, to: id)
                     update(id) { $0.status = .failed }
@@ -285,7 +305,6 @@ final class DownloadQueue: ObservableObject {
                     directConnection: directConnection, source: source, infoJSON: infoJSON
                 ), id: id)
             }
-            let address = URL(string: url)
             let publicFirstSite: String?
             if address.map(XiaohongshuLink.matches) == true {
                 publicFirstSite = "小红书"
@@ -315,6 +334,20 @@ final class DownloadQueue: ObservableObject {
                             coverURL: refreshed.coverURL
                         )
                         try? retry.writeInfoJSON(to: files.infoJSONURL)
+                        source = retry
+                        attempt = try await download(useBrowserCookies: false)
+                    }
+                } else if isDouyin {
+                    appendLog("抖音直链可能已过期，重新解析后重试", to: id)
+                    if let refreshed = try? await DouyinResolver().resolve(url) {
+                        let retry = DownloadFiles.Source(
+                            referer: "https://www.douyin.com/",
+                            userAgent: DouyinResolver.userAgent,
+                            mediaURL: refreshed.mediaURL,
+                            title: refreshed.title,
+                            coverURL: refreshed.coverURL
+                        )
+                        try? retry.writeInfoJSON(to: files.infoJSONURL, identifier: "douyin")
                         source = retry
                         attempt = try await download(useBrowserCookies: false)
                     }

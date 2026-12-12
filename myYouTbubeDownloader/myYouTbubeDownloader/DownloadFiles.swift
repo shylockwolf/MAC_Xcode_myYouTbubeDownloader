@@ -46,9 +46,9 @@ nonisolated struct DownloadFiles {
         }
 
         /// 让 yt-dlp 跳过提取器直接下载，并把封面写进 info.json 供嵌入使用。
-        func writeInfoJSON(to url: URL) throws {
+        func writeInfoJSON(to url: URL, identifier: String = "wechatchannels") throws {
             var info: [String: Any] = [
-                "id": "wechatchannels",
+                "id": identifier,
                 "title": title,
                 "url": mediaURL,
                 "ext": "mp4",
@@ -191,6 +191,8 @@ nonisolated struct DownloadKey: Hashable {
             source = "xiaohongshu:\(id)"
         } else if let address = URL(string: url), let key = WeChatChannelsLink.videoKey(in: address) {
             source = "wechatchannels:\(key)"
+        } else if let address = URL(string: url), let key = DouyinLink.videoKey(in: address) {
+            source = "douyin:\(key)"
         } else if let address = URL(string: url), let key = BilibiliLink.videoKey(in: address) {
             source = "bilibili:\(key)"
         } else {

@@ -19,7 +19,8 @@ nonisolated struct WeChatChannelsVideo: Sendable {
 nonisolated enum WeChatChannels {
     enum Failure: LocalizedError {
         case notALink
-        case missingCookie(String)
+        case missingCookie([String])
+        case sessionExpired(code: String?, message: String)
         case parseFailed(String)
         case noMedia
 
@@ -27,8 +28,13 @@ nonisolated enum WeChatChannels {
             switch self {
             case .notALink:
                 return "不是有效的视频号链接"
-            case .missingCookie(let name):
-                return "Chrome 中缺少 \(name)，请先在 Chrome 登录腾讯元宝"
+            case .missingCookie(let names):
+                return "Chrome 中缺少元宝登录凭据（\(names.joined(separator: "、"))），请先在 Chrome 登录腾讯元宝后重试"
+            case .sessionExpired(let code, let message):
+                var detail = message
+                if detail.isEmpty || detail == "未知错误" { detail = "登录状态无效" }
+                if let code, !code.isEmpty { detail += "（错误码 \(code)）" }
+                return "腾讯元宝登录状态已失效：\(detail)。请在 Chrome 重新登录腾讯元宝后重试"
             case .parseFailed(let message):
                 return "视频号解析失败：\(message)"
             case .noMedia:
@@ -42,14 +48,20 @@ nonisolated enum WeChatChannels {
 
     private static let agentIdentifier = "naQivTmsDa/cf4d0079-ed1b-4c55-a3f3-2ca1379727d1"
 
+    /// 元宝解析接口需要的三个登录凭据。
+    private static let requiredCookies = ["hy_user", "hy_token", "hy_source"]
+
     /// 解析分享链接，返回带签名的媒体直链。
     static func resolve(_ link: String) async throws -> WeChatChannelsVideo {
         guard let address = URL(string: link), WeChatChannelsLink.matches(address) else {
             throw Failure.notALink
         }
-        let cookies = try ChromeCookieStore.cookies(named: ["hy_user", "hy_token", "hy_source"], hostSuffix: "tencent.com")
-        for name in ["hy_user", "hy_token", "hy_source"] where (cookies[name] ?? "").isEmpty {
-            throw Failure.missingCookie(name)
+        // 元宝的解析接口必须带着登录态，匿名调用一律返回 401。
+        // 读不到 Chrome 的密钥是环境问题，提示登录会误导用户，所以原样抛出。
+        let cookies = try ChromeCookieStore.cookies(named: requiredCookies, hostSuffix: "tencent.com")
+        let missing = requiredCookies.filter { (cookies[$0] ?? "").isEmpty }
+        guard missing.isEmpty else {
+            throw Failure.missingCookie(missing)
         }
         let parsed = try await parseResult(link, cookies: cookies)
         return try await feedInfo(playable: parsed.playable, title: parsed.title, author: parsed.author)
@@ -76,10 +88,28 @@ nonisolated enum WeChatChannels {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await send(request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw Failure.parseFailed("接口返回异常")
+        guard let http = response as? HTTPURLResponse else {
+            throw Failure.parseFailed("接口无响应")
         }
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        // 登录态失效时接口返回 401，错误细节在 body 的 error 字段里，
+        // 必须先看 body 再判断状态码，否则用户只会看到「接口返回异常」。
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let error = root?["error"] as? [String: Any] {
+            let code: String?
+            if let text = error["code"] as? String {
+                code = text
+            } else if let number = error["code"] as? Int {
+                code = String(number)
+            } else {
+                code = nil
+            }
+            let message = error["message"] as? String ?? ""
+            throw Failure.sessionExpired(code: code, message: message)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Failure.parseFailed("接口返回 HTTP \(http.statusCode)")
+        }
+        guard let root else {
             throw Failure.parseFailed("响应格式异常")
         }
         let code = root["code"] as? Int ?? -1
@@ -122,10 +152,14 @@ nonisolated enum WeChatChannels {
 
         let (data, response) = try await send(request)
         // 该接口正常返回 201 Created。
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw Failure.parseFailed("视频号接口返回异常")
+        guard let http = response as? HTTPURLResponse else {
+            throw Failure.parseFailed("视频号接口无响应")
         }
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard (200..<300).contains(http.statusCode) else {
+            let detail = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["msg"] as? String
+            throw Failure.parseFailed("视频号接口返回 HTTP \(http.statusCode)\(detail.map { "（\($0)）" } ?? "")")
+        }
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let payload = root["data"] as? [String: Any],
               let feed = payload["feedInfo"] as? [String: Any] else {
             throw Failure.parseFailed("响应格式异常")

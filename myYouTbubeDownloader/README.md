@@ -10,7 +10,7 @@ A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Past
 - **One Mac window** brings together Downloads, YouTube Subscriptions, and Scheduled Downloads. The collapsible inspector shows details, progress, and logs for the selected item.
 - **Batch queue** accepts one link per line and runs up to three downloads at once. Select multiple items to start, abandon, or remove them together. Completed items are available for the current session.
 - **Video and MP3** output supports thumbnail embedding for MP3 when a thumbnail is available. Weibo short links can be expanded automatically, and Bilibili links are retried over a direct connection when the server rejects the request.
-- **Share text**: paste the whole share message instead of the raw link. Xiaohongshu notes, WeChat Channels posts, and Bilibili videos (including `b23.tv` short links) are recognized automatically.
+- **Share text**: paste the whole share message instead of the raw link. Xiaohongshu notes, WeChat Channels posts, Douyin videos (including `v.douyin.com` short links), and Bilibili videos (including `b23.tv` short links) are recognized automatically.
 - **Subscription browsing** supports 12-, 24-, 36-, and 48-hour windows, per-video queueing, and one-click download of confirmed results.
 - **Scheduled downloads** can run daily while the app is running, including with its window closed. A missed run can catch up later the same day, using the original scheduled time as the filter reference.
 - **File protection** keeps existing files on name collisions and adds a numeric suffix to the new file. Exact publication times can produce an elapsed-hours filename prefix such as `3H_`.
@@ -25,7 +25,7 @@ A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Past
   brew install yt-dlp ffmpeg
   ```
 
-- Google Chrome signed in to YouTube for YouTube subscriptions and downloads. Chrome must also be signed in to Tencent Yuanbao for WeChat Channels downloads.
+- Google Chrome signed in to YouTube for YouTube subscriptions and downloads. Chrome must also be signed in to Tencent Yuanbao for WeChat Channels downloads. Douyin downloads work without a Chrome session, but signing in to Douyin in Chrome lowers the chance of a rate-limit challenge.
 - Xcode to build from source. Open `myYouTbubeDownloader.xcodeproj` and press **⌘R**.
 
 The app looks for `yt-dlp` in Homebrew locations, system locations, installed Python framework versions, and the shell's PATH.
@@ -35,7 +35,7 @@ The app looks for `yt-dlp` in Homebrew locations, system locations, installed Py
 ### Downloads
 
 1. Open **下载** (Downloads), then click **添加链接** (Add Links) or press **⌘L**.
-2. Paste one or more links, one per line, and choose **视频** (Video) or **MP3**. For Xiaohongshu, WeChat Channels, and Bilibili videos, you can also paste the share text. Bilibili supports BV/AV video URLs and `b23.tv` short links, Xiaohongshu supports note URLs and `xhslink.com` short links, and WeChat Channels supports `weixin.qq.com/sph/...` share links.
+2. Paste one or more links, one per line, and choose **视频** (Video) or **MP3**. For Xiaohongshu, WeChat Channels, Douyin, and Bilibili videos, you can also paste the share text. Bilibili supports BV/AV video URLs and `b23.tv` short links, Xiaohongshu supports note URLs and `xhslink.com` short links, WeChat Channels supports `weixin.qq.com/sph/...` share links, and Douyin supports `douyin.com/video/...` URLs and `v.douyin.com` short links.
 3. Select rows with **⌘** or **Shift**, then use **开始** (Start), **放弃** (Abandon), or **删除** (Delete) above the table or in the context menu. **开始全部** starts ready and abandoned items.
 4. Use the **检查器** (Inspector) to see a selected item's log, retry a failed item, or reveal its output in Finder.
 
@@ -72,7 +72,9 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 | `XiaohongshuLink.swift` | Xiaohongshu note and short-link recognition |
 | `WeChatChannelsLink.swift` | WeChat Channels share-link recognition |
 | `WeChatChannels.swift` | Two-hop resolution into a signed CDN media address |
-| `ChromeCookieStore.swift` | Chrome cookie decryption for the Yuanbao session |
+| `DouyinLink.swift` | Douyin video, share-page, and short-link recognition |
+| `DouyinResolver.swift` | Off-screen web view resolution into a signed CDN media address |
+| `ChromeCookieStore.swift` | Chrome cookie decryption for the Yuanbao and Douyin sessions |
 | `BilibiliLink.swift` | Bilibili video, short-link, and part recognition |
 | `ShareLink.swift` | Link extraction from pasted share text |
 | `YtDlpLocator.swift` | yt-dlp executable discovery |
@@ -82,12 +84,17 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 
 ### v3.2.0 (Current)
 
+- **Douyin support**: Douyin links (`douyin.com/video/...`, `iesdouyin.com/share/video/...`) and short links (`v.douyin.com/...`) can be downloaded like any other source. The whole share text can be pasted and the link is extracted from it.
+- **Signature handled by Douyin's own script**: the Douyin detail API signs every request with an `a_bogus` value that its front-end JavaScript computes per request, so there is no static way to call it. The app therefore runs the page in an off-screen web view, lets Douyin compute the signature, and reads the signed media address back out of the page. The yt-dlp Douyin extractor cannot be used for this, because it still expects the signature to be missing.
+- **Chrome session reused when available**: the Douyin cookies are read from Chrome the same way the WeChat Channels support does, which makes the site less likely to challenge the request. The video information is public, so a missing or unreadable Chrome session does not stop the download.
+- **Cover art for MP3**: the cover image is injected through a generated info file, which lets yt-dlp skip the extractor and embed the cover into the MP3.
+- **Consistent naming**: the publish time returned by the Douyin API is used for the same `NH_` prefix that other sources use.
+- **Signed URL refresh**: a signed address expires, so a failed download is retried once with a freshly resolved address.
 - **WeChat Channels support**: WeChat Channels share links (`weixin.qq.com/sph/...`) can now be downloaded like any other source. The share text can be pasted directly and the link is extracted from it.
 - **Two-hop resolution**: a Channels link is first translated by the Yuanbao API into a playable address carrying a temporary credential, then that address is exchanged with the Channels feed API for a signed CDN media URL. Both hops run inside the app, so no extra tooling is needed.
 - **Native Chrome cookie access**: the Yuanbao session is read straight from Chrome. The app derives the AES key from the `Chrome Safe Storage` keychain entry with PBKDF2, decrypts the cookie database, and sends the three required cookies. Nothing is written to disk and no Python dependency is introduced.
+- **Actionable session errors**: the Yuanbao API rejects anonymous requests and reports an expired token as HTTP 401. The app now reads that error body instead of only checking the status code, so an invalid login state is reported as "腾讯元宝登录状态已失效" rather than a generic failure, and the HTTP status is included in any other error.
 - **Signed URL handling**: the CDN rejects requests without the matching `User-Agent` and `Referer`, so both are sent with the download. The signed address is fetched immediately after it is issued, and the title is used for the output name so the long signature never leaks into the file name.
-- **Cover art for MP3**: the cover image is injected through a generated info file, which lets yt-dlp skip the extractor and embed the cover into the MP3.
-- **Consistent naming**: the publish time returned by the Channels API is used for the same `NH_` prefix that other sources use.
 - **Version Bump**: All version references updated to 3.2.0.
 
 ### v3.1.0
@@ -332,8 +339,9 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 - **A Weibo download fails.** The app first requests the video anonymously and then retries with the Chrome session, so the log shows a fallback attempt when the public request is rejected.
 - **A Xiaohongshu download fails.** The app first requests the note anonymously and then retries with the Chrome session. The log records the fallback attempt.
 - **A Bilibili download is blocked with HTTP 412.** The app retries automatically over a direct connection without cookies. The log records the retry.
-- **A WeChat Channels download fails.** Sign in to Tencent Yuanbao in Chrome first. The app reads the Yuanbao session from Chrome's cookie store, so it needs access to the `Chrome Safe Storage` keychain entry; macOS asks for permission once, and granting it permanently avoids the prompt on every download.
-- **A pasted share message is not recognized.** Make sure the message contains the full link. Xiaohongshu notes need a `/explore/` or `/discovery/item/` path with a 24-character note ID, Bilibili videos need a `/video/BV...` path or a `b23.tv` short link, and WeChat Channels needs a `weixin.qq.com/sph/...` path.
+- **A WeChat Channels download fails.** Sign in to Tencent Yuanbao in Chrome first. The app reads the Yuanbao session from Chrome's cookie store, so it needs access to the `Chrome Safe Storage` keychain entry; macOS asks for permission once, and granting it permanently avoids the prompt on every download. Unlike Douyin, the Yuanbao API rejects anonymous requests, so the login state is required: a missing credential is reported as "Chrome 中缺少元宝登录凭据", and an expired one as "腾讯元宝登录状态已失效". Sign in to Yuanbao in Chrome again and retry.
+- **A Douyin download fails.** Douyin signs its API requests with a value its own front-end script computes, so the app has to load the video page in an off-screen web view to obtain the signed address; a short video normally resolves within a few seconds. If the log reports that the page asked for a login, sign in to Douyin in Chrome and try again; if it reports a human-verification challenge, wait a moment before retrying. A missing Chrome session is not an error on its own, because the video information is public.
+- **A pasted share message is not recognized.** Make sure the message contains the full link. Xiaohongshu notes need a `/explore/` or `/discovery/item/` path with a 24-character note ID, Bilibili videos need a `/video/BV...` path or a `b23.tv` short link, WeChat Channels needs a `weixin.qq.com/sph/...` path, and Douyin needs a `douyin.com/video/...` path or a `v.douyin.com` short link.
 - **A scheduled run was missed.** The app checks for a missed run on wake or startup. It can catch up on the same calendar day.
 - **The app fails to start.** Confirm the Mac runs macOS 15.6 or later and rebuild in Xcode.
 
