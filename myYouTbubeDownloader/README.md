@@ -2,7 +2,7 @@
 
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-3.0.1-blue.svg)
+![Version](https://img.shields.io/badge/version-3.1.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features
@@ -10,6 +10,7 @@ A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Past
 - **One Mac window** brings together Downloads, YouTube Subscriptions, and Scheduled Downloads. The collapsible inspector shows details, progress, and logs for the selected item.
 - **Batch queue** accepts one link per line and runs up to three downloads at once. Select multiple items to start, abandon, or remove them together. Completed items are available for the current session.
 - **Video and MP3** output supports thumbnail embedding for MP3 when a thumbnail is available. Weibo short links can be expanded automatically, and Bilibili links are retried over a direct connection when the server rejects the request.
+- **Share text**: paste the whole share message instead of the raw link. Xiaohongshu notes and Bilibili videos (including `b23.tv` short links) are recognized automatically.
 - **Subscription browsing** supports 12-, 24-, 36-, and 48-hour windows, per-video queueing, and one-click download of confirmed results.
 - **Scheduled downloads** can run daily while the app is running, including with its window closed. A missed run can catch up later the same day, using the original scheduled time as the filter reference.
 - **File protection** keeps existing files on name collisions and adds a numeric suffix to the new file. Exact publication times can produce an elapsed-hours filename prefix such as `3H_`.
@@ -34,7 +35,7 @@ The app looks for `yt-dlp` in Homebrew locations, system locations, installed Py
 ### Downloads
 
 1. Open **下载** (Downloads), then click **添加链接** (Add Links) or press **⌘L**.
-2. Paste one or more links, one per line, and choose **视频** (Video) or **MP3**.
+2. Paste one or more links, one per line, and choose **视频** (Video) or **MP3**. For Xiaohongshu and Bilibili videos, you can also paste the share text. Bilibili supports BV/AV video URLs and `b23.tv` short links, and Xiaohongshu supports note URLs and `xhslink.com` short links.
 3. Select rows with **⌘** or **Shift**, then use **开始** (Start), **放弃** (Abandon), or **删除** (Delete) above the table or in the context menu. **开始全部** starts ready and abandoned items.
 4. Use the **检查器** (Inspector) to see a selected item's log, retry a failed item, or reveal its output in Finder.
 
@@ -68,12 +69,23 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 | `YouTubeDataAPI.swift` and `YouTubeAPISettings.swift` | Batched public metadata lookups and Keychain settings |
 | `SubscriptionSchedule.swift` | Daily scheduling, wake catch-up, and run status |
 | `VideoPublication.swift` | Timestamp parsing and time-window decisions |
+| `XiaohongshuLink.swift` | Xiaohongshu note and short-link recognition |
+| `BilibiliLink.swift` | Bilibili video, short-link, and part recognition |
+| `ShareLink.swift` | Link extraction from pasted share text |
 | `YtDlpLocator.swift` | yt-dlp executable discovery |
 | `Info.plist` and `project.pbxproj` | Bundle settings, deployment target, and version |
 
 ## 📝 Version History
 
-### v3.0.1 (Current)
+### v3.1.0 (Current)
+
+- **Xiaohongshu support**: Xiaohongshu note links (`xiaohongshu.com/explore/...`, `xiaohongshu.com/discovery/item/...`) and short links (`xhslink.com/aom/...`) are recognized, and the whole share text can be pasted instead of the bare link. The host is normalized to `www.xiaohongshu.com` so the yt-dlp note extractor matches, and the download uses `--no-playlist` to keep a single note.
+- **Bilibili share text and short links**: `bilibili.com/video/BV...`, `av` numbers, and `b23.tv` short links are extracted from pasted share text, and the queue key keeps the `p=` part so a selected sub-part is downloaded separately.
+- **Per-site request strategy**: Xiaohongshu and Weibo are requested anonymously first and fall back to the Chrome session only when the public request fails, while Bilibili retries over a direct connection without cookies after the first failure. Each fallback is written to the download log.
+- **Queue deduplication**: Xiaohongshu and Bilibili links now use a stable site-and-ID key, so the same note or video is not queued twice.
+- **Version Bump**: All version references updated to 3.1.0.
+
+### v3.0.1
 
 - **Site-aware download requests**: the Chrome cookie flag is now applied per attempt instead of always. YouTube and other sites keep using the Chrome session, while Weibo links are first requested anonymously and only fall back to the Chrome session when the public request fails.
 - **Bilibili HTTP 412 recovery**: when Bilibili answers with `HTTP Error 412`, the app retries the download without cookies over a direct connection (`--proxy ""`), which avoids the blocked request path.
@@ -305,7 +317,9 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 - **Subscription results are incomplete.** Open **获取日志** to see publication metadata, filter decisions, and yt-dlp diagnostics. Use **继续检查** for pending entries and **重试失败项** for failed detail lookups.
 - **A YouTube format is unavailable.** Check the yt-dlp error and verify that yt-dlp and ffmpeg are installed. The app uses the `tv` player-script variant for media downloads and requests subscription metadata even when no download formats are available.
 - **A Weibo download fails.** The app first requests the video anonymously and then retries with the Chrome session, so the log shows a fallback attempt when the public request is rejected.
+- **A Xiaohongshu download fails.** The app first requests the note anonymously and then retries with the Chrome session. The log records the fallback attempt.
 - **A Bilibili download is blocked with HTTP 412.** The app retries automatically over a direct connection without cookies. The log records the retry.
+- **A pasted share message is not recognized.** Make sure the message contains the full link. Xiaohongshu notes need a `/explore/` or `/discovery/item/` path with a 24-character note ID, and Bilibili videos need a `/video/BV...` path or a `b23.tv` short link.
 - **A scheduled run was missed.** The app checks for a missed run on wake or startup. It can catch up on the same calendar day.
 - **The app fails to start.** Confirm the Mac runs macOS 15.6 or later and rebuild in Xcode.
 

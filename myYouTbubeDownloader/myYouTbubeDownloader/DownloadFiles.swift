@@ -124,6 +124,10 @@ nonisolated struct DownloadKey: Hashable {
         self.format = format
         if let id = youtubeID ?? Self.youtubeID(in: url) {
             source = "youtube:\(id)"
+        } else if let address = URL(string: url), let id = XiaohongshuLink.noteID(in: address) {
+            source = "xiaohongshu:\(id)"
+        } else if let address = URL(string: url), let key = BilibiliLink.videoKey(in: address) {
+            source = "bilibili:\(key)"
         } else {
             source = url
         }

@@ -89,7 +89,9 @@ final class DownloadQueue: ObservableObject {
             if let first = url.first, (first == "\"" || first == "'"), url.last == first, url.count >= 2 {
                 url = String(url.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            guard !url.isEmpty else { return nil }
+            guard !url.isEmpty, url != "哔哩哔哩" else { return nil }
+            let xiaohongshuURL = XiaohongshuLink.extract(from: url)
+            url = xiaohongshuURL ?? BilibiliLink.extract(from: url) ?? url
             let title: String
             if let address = URL(string: url), !address.pathExtension.isEmpty {
                 title = address.deletingPathExtension().lastPathComponent
@@ -98,7 +100,7 @@ final class DownloadQueue: ObservableObject {
             }
             return DownloadItem(
                 url: url, key: DownloadKey(url: url, format: format),
-                publication: nil, singleVideo: false, title: title, status: .ready
+                publication: nil, singleVideo: xiaohongshuURL != nil, title: title, status: .ready
             )
         }
         return append(links)
@@ -247,14 +249,22 @@ final class DownloadQueue: ObservableObject {
                 ), id: id)
             }
             let address = URL(string: url)
-            let isWeibo = address.map(Self.isWeiboURL) ?? false
-            var attempt = try await download(useBrowserCookies: !isWeibo)
+            let publicFirstSite: String?
+            if address.map(XiaohongshuLink.matches) == true {
+                publicFirstSite = "小红书"
+            } else if address.map(Self.isWeiboURL) == true {
+                publicFirstSite = "微博"
+            } else {
+                publicFirstSite = nil
+            }
+            var attempt = try await download(useBrowserCookies: publicFirstSite == nil)
             if attempt.status != 0, files.isEmpty, !Task.isCancelled {
-                if isWeibo {
-                    appendLog("微博公开请求失败，尝试使用 Chrome 登录会话", to: id)
+                if let publicFirstSite {
+                    appendLog("\(publicFirstSite)公开请求失败，尝试使用 Chrome 登录会话", to: id)
                     attempt = try await download(useBrowserCookies: true)
-                } else if attempt.http412, address.map(Self.isBilibiliURL) == true {
-                    appendLog("B 站返回 HTTP 412，尝试公开直连", to: id)
+                } else if address.map(BilibiliLink.matches) == true {
+                    let reason = attempt.http412 ? "B 站返回 HTTP 412" : "B 站首次请求失败"
+                    appendLog("\(reason)，尝试公开直连", to: id)
                     attempt = try await download(useBrowserCookies: false, directConnection: true)
                 }
             }
@@ -451,11 +461,6 @@ final class DownloadQueue: ObservableObject {
     private static func isWeiboURL(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
         return host == "weibo.com" || host.hasSuffix(".weibo.com") || host == "weibo.cn" || host.hasSuffix(".weibo.cn")
-    }
-
-    private static func isBilibiliURL(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        return host == "bilibili.com" || host.hasSuffix(".bilibili.com")
     }
 }
 
