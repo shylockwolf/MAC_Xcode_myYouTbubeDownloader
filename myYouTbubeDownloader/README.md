@@ -2,7 +2,7 @@
 
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-3.1.0-blue.svg)
+![Version](https://img.shields.io/badge/version-3.2.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features
@@ -10,7 +10,7 @@ A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Past
 - **One Mac window** brings together Downloads, YouTube Subscriptions, and Scheduled Downloads. The collapsible inspector shows details, progress, and logs for the selected item.
 - **Batch queue** accepts one link per line and runs up to three downloads at once. Select multiple items to start, abandon, or remove them together. Completed items are available for the current session.
 - **Video and MP3** output supports thumbnail embedding for MP3 when a thumbnail is available. Weibo short links can be expanded automatically, and Bilibili links are retried over a direct connection when the server rejects the request.
-- **Share text**: paste the whole share message instead of the raw link. Xiaohongshu notes and Bilibili videos (including `b23.tv` short links) are recognized automatically.
+- **Share text**: paste the whole share message instead of the raw link. Xiaohongshu notes, WeChat Channels posts, and Bilibili videos (including `b23.tv` short links) are recognized automatically.
 - **Subscription browsing** supports 12-, 24-, 36-, and 48-hour windows, per-video queueing, and one-click download of confirmed results.
 - **Scheduled downloads** can run daily while the app is running, including with its window closed. A missed run can catch up later the same day, using the original scheduled time as the filter reference.
 - **File protection** keeps existing files on name collisions and adds a numeric suffix to the new file. Exact publication times can produce an elapsed-hours filename prefix such as `3H_`.
@@ -25,7 +25,7 @@ A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Past
   brew install yt-dlp ffmpeg
   ```
 
-- Google Chrome signed in to YouTube for YouTube subscriptions and downloads.
+- Google Chrome signed in to YouTube for YouTube subscriptions and downloads. Chrome must also be signed in to Tencent Yuanbao for WeChat Channels downloads.
 - Xcode to build from source. Open `myYouTbubeDownloader.xcodeproj` and press **⌘R**.
 
 The app looks for `yt-dlp` in Homebrew locations, system locations, installed Python framework versions, and the shell's PATH.
@@ -35,7 +35,7 @@ The app looks for `yt-dlp` in Homebrew locations, system locations, installed Py
 ### Downloads
 
 1. Open **下载** (Downloads), then click **添加链接** (Add Links) or press **⌘L**.
-2. Paste one or more links, one per line, and choose **视频** (Video) or **MP3**. For Xiaohongshu and Bilibili videos, you can also paste the share text. Bilibili supports BV/AV video URLs and `b23.tv` short links, and Xiaohongshu supports note URLs and `xhslink.com` short links.
+2. Paste one or more links, one per line, and choose **视频** (Video) or **MP3**. For Xiaohongshu, WeChat Channels, and Bilibili videos, you can also paste the share text. Bilibili supports BV/AV video URLs and `b23.tv` short links, Xiaohongshu supports note URLs and `xhslink.com` short links, and WeChat Channels supports `weixin.qq.com/sph/...` share links.
 3. Select rows with **⌘** or **Shift**, then use **开始** (Start), **放弃** (Abandon), or **删除** (Delete) above the table or in the context menu. **开始全部** starts ready and abandoned items.
 4. Use the **检查器** (Inspector) to see a selected item's log, retry a failed item, or reveal its output in Finder.
 
@@ -70,6 +70,9 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 | `SubscriptionSchedule.swift` | Daily scheduling, wake catch-up, and run status |
 | `VideoPublication.swift` | Timestamp parsing and time-window decisions |
 | `XiaohongshuLink.swift` | Xiaohongshu note and short-link recognition |
+| `WeChatChannelsLink.swift` | WeChat Channels share-link recognition |
+| `WeChatChannels.swift` | Two-hop resolution into a signed CDN media address |
+| `ChromeCookieStore.swift` | Chrome cookie decryption for the Yuanbao session |
 | `BilibiliLink.swift` | Bilibili video, short-link, and part recognition |
 | `ShareLink.swift` | Link extraction from pasted share text |
 | `YtDlpLocator.swift` | yt-dlp executable discovery |
@@ -77,7 +80,17 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 
 ## 📝 Version History
 
-### v3.1.0 (Current)
+### v3.2.0 (Current)
+
+- **WeChat Channels support**: WeChat Channels share links (`weixin.qq.com/sph/...`) can now be downloaded like any other source. The share text can be pasted directly and the link is extracted from it.
+- **Two-hop resolution**: a Channels link is first translated by the Yuanbao API into a playable address carrying a temporary credential, then that address is exchanged with the Channels feed API for a signed CDN media URL. Both hops run inside the app, so no extra tooling is needed.
+- **Native Chrome cookie access**: the Yuanbao session is read straight from Chrome. The app derives the AES key from the `Chrome Safe Storage` keychain entry with PBKDF2, decrypts the cookie database, and sends the three required cookies. Nothing is written to disk and no Python dependency is introduced.
+- **Signed URL handling**: the CDN rejects requests without the matching `User-Agent` and `Referer`, so both are sent with the download. The signed address is fetched immediately after it is issued, and the title is used for the output name so the long signature never leaks into the file name.
+- **Cover art for MP3**: the cover image is injected through a generated info file, which lets yt-dlp skip the extractor and embed the cover into the MP3.
+- **Consistent naming**: the publish time returned by the Channels API is used for the same `NH_` prefix that other sources use.
+- **Version Bump**: All version references updated to 3.2.0.
+
+### v3.1.0
 
 - **Xiaohongshu support**: Xiaohongshu note links (`xiaohongshu.com/explore/...`, `xiaohongshu.com/discovery/item/...`) and short links (`xhslink.com/aom/...`) are recognized, and the whole share text can be pasted instead of the bare link. The host is normalized to `www.xiaohongshu.com` so the yt-dlp note extractor matches, and the download uses `--no-playlist` to keep a single note.
 - **Bilibili share text and short links**: `bilibili.com/video/BV...`, `av` numbers, and `b23.tv` short links are extracted from pasted share text, and the queue key keeps the `p=` part so a selected sub-part is downloaded separately.
@@ -319,7 +332,8 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 - **A Weibo download fails.** The app first requests the video anonymously and then retries with the Chrome session, so the log shows a fallback attempt when the public request is rejected.
 - **A Xiaohongshu download fails.** The app first requests the note anonymously and then retries with the Chrome session. The log records the fallback attempt.
 - **A Bilibili download is blocked with HTTP 412.** The app retries automatically over a direct connection without cookies. The log records the retry.
-- **A pasted share message is not recognized.** Make sure the message contains the full link. Xiaohongshu notes need a `/explore/` or `/discovery/item/` path with a 24-character note ID, and Bilibili videos need a `/video/BV...` path or a `b23.tv` short link.
+- **A WeChat Channels download fails.** Sign in to Tencent Yuanbao in Chrome first. The app reads the Yuanbao session from Chrome's cookie store, so it needs access to the `Chrome Safe Storage` keychain entry; macOS asks for permission once, and granting it permanently avoids the prompt on every download.
+- **A pasted share message is not recognized.** Make sure the message contains the full link. Xiaohongshu notes need a `/explore/` or `/discovery/item/` path with a 24-character note ID, Bilibili videos need a `/video/BV...` path or a `b23.tv` short link, and WeChat Channels needs a `weixin.qq.com/sph/...` path.
 - **A scheduled run was missed.** The app checks for a missed run on wake or startup. It can catch up on the same calendar day.
 - **The app fails to start.** Confirm the Mac runs macOS 15.6 or later and rebuild in Xcode.
 

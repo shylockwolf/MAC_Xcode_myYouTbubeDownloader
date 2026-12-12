@@ -91,7 +91,8 @@ final class DownloadQueue: ObservableObject {
             }
             guard !url.isEmpty, url != "哔哩哔哩" else { return nil }
             let xiaohongshuURL = XiaohongshuLink.extract(from: url)
-            url = xiaohongshuURL ?? BilibiliLink.extract(from: url) ?? url
+            let weChatChannelsURL = WeChatChannelsLink.extract(from: url)
+            url = xiaohongshuURL ?? weChatChannelsURL ?? BilibiliLink.extract(from: url) ?? url
             let title: String
             if let address = URL(string: url), !address.pathExtension.isEmpty {
                 title = address.deletingPathExtension().lastPathComponent
@@ -100,7 +101,8 @@ final class DownloadQueue: ObservableObject {
             }
             return DownloadItem(
                 url: url, key: DownloadKey(url: url, format: format),
-                publication: nil, singleVideo: xiaohongshuURL != nil, title: title, status: .ready
+                publication: nil, singleVideo: xiaohongshuURL != nil || weChatChannelsURL != nil,
+                title: title, status: .ready
             )
         }
         return append(links)
@@ -242,10 +244,45 @@ final class DownloadQueue: ObservableObject {
             let files = try DownloadFiles(destination: destination)
             workspaces[id] = files
             appendLog(url, to: id)
+
+            // 视频号链接需要先换成带签名的媒体直链，并带上 CDN 校验所需的请求头。
+            var source: DownloadFiles.Source?
+            var publication: VideoPublication?
+            var infoJSON: URL?
+            let isWeChatChannels = URL(string: url).map(WeChatChannelsLink.matches) == true
+            if isWeChatChannels {
+                appendLog("正在解析视频号链接", to: id)
+                do {
+                    let video = try await WeChatChannels.resolve(url)
+                    let resolved = DownloadFiles.Source(
+                        referer: WeChatChannels.referer,
+                        userAgent: WeChatChannels.userAgent,
+                        mediaURL: video.mediaURL,
+                        title: video.title,
+                        coverURL: video.coverURL
+                    )
+                    // 写进 info.json 后 yt-dlp 才能把封面嵌进 MP3。
+                    try resolved.writeInfoJSON(to: files.infoJSONURL)
+                    source = resolved
+                    infoJSON = files.infoJSONURL
+                    if let publishedAt = video.publishedAt {
+                        publication = VideoPublication(start: publishedAt, end: nil, source: "timestamp")
+                    }
+                    update(id) { $0.title = video.title }
+                    appendLog("视频号解析成功：\(video.title)", to: id)
+                } catch {
+                    appendLog(error.localizedDescription, to: id)
+                    update(id) { $0.status = .failed }
+                    return
+                }
+            }
+
             func download(useBrowserCookies: Bool, directConnection: Bool = false) async throws -> (status: Int32, http412: Bool) {
                 try await runProcess(path: path, directory: files.directory, arguments: files.arguments(
                     url: url, format: job.key.format, singleVideo: job.singleVideo,
-                    useBrowserCookies: useBrowserCookies, directConnection: directConnection
+                    // 签名直链不依赖登录态，带上浏览器 Cookie 反而会多一次钥匙串访问。
+                    useBrowserCookies: useBrowserCookies && source == nil,
+                    directConnection: directConnection, source: source, infoJSON: infoJSON
                 ), id: id)
             }
             let address = URL(string: url)
@@ -266,10 +303,25 @@ final class DownloadQueue: ObservableObject {
                     let reason = attempt.http412 ? "B 站返回 HTTP 412" : "B 站首次请求失败"
                     appendLog("\(reason)，尝试公开直连", to: id)
                     attempt = try await download(useBrowserCookies: false, directConnection: true)
+                } else if isWeChatChannels {
+                    // 签名直链会过期，需要重新解析换一条新的签名地址。
+                    appendLog("视频号直链可能已过期，重新解析后重试", to: id)
+                    if let refreshed = try? await WeChatChannels.resolve(url) {
+                        let retry = DownloadFiles.Source(
+                            referer: WeChatChannels.referer,
+                            userAgent: WeChatChannels.userAgent,
+                            mediaURL: refreshed.mediaURL,
+                            title: refreshed.title,
+                            coverURL: refreshed.coverURL
+                        )
+                        try? retry.writeInfoJSON(to: files.infoJSONURL)
+                        source = retry
+                        attempt = try await download(useBrowserCookies: false)
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
-            let result = install(files, for: job)
+            let result = install(files, for: job, publication: publication)
             let status = attempt.status
             if status == 0, result {
                 update(id) {
@@ -291,13 +343,15 @@ final class DownloadQueue: ObservableObject {
         }
     }
 
-    private func install(_ files: DownloadFiles, for job: DownloadItem) -> Bool {
+    private func install(_ files: DownloadFiles, for job: DownloadItem, publication: VideoPublication? = nil) -> Bool {
         var installed = false
         var complete = true
         do {
             for artifact in try files.artifacts() {
                 do {
-                    let target = try files.install(artifact, publication: job.publication, finishedAt: Date())
+                    let target = try files.install(
+                        artifact, publication: publication ?? job.publication, finishedAt: Date()
+                    )
                     update(job.id) { $0.files.append(target) }
                     installed = true
                     appendLog("已保存 \(target.lastPathComponent)", to: job.id)

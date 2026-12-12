@@ -16,6 +16,7 @@ nonisolated struct DownloadFiles {
     let directory: URL
     private let destination: URL
     private let reportName = "after-move.jsonl"
+    private let infoName = "wechat-info.json"
 
     init(destination: URL) throws {
         self.destination = destination
@@ -23,20 +24,75 @@ nonisolated struct DownloadFiles {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     }
 
+    /// 供 yt-dlp 读取的元数据文件位置。
+    var infoJSONURL: URL {
+        directory.appendingPathComponent(infoName, isDirectory: false)
+    }
+
+    /// 视频号等需要自带请求头的站点。
+    struct Source {
+        let referer: String
+        let userAgent: String
+        /// 直接落盘的媒体地址。签名直链无法被 yt-dlp 命名，需给定文件名。
+        let mediaURL: String
+        let title: String
+        /// 封面图地址。通用提取器取不到封面，需要写进 info.json 才能嵌入 MP3。
+        let coverURL: String?
+
+        var outputTemplate: String {
+            let stem = title.isEmpty ? "video" : title
+            // 百分号在 yt-dlp 输出模板里有特殊含义，需要转义。
+            return "\(stem.sanitizedFileName.replacingOccurrences(of: "%", with: "%%")).%(ext)s"
+        }
+
+        /// 让 yt-dlp 跳过提取器直接下载，并把封面写进 info.json 供嵌入使用。
+        func writeInfoJSON(to url: URL) throws {
+            var info: [String: Any] = [
+                "id": "wechatchannels",
+                "title": title,
+                "url": mediaURL,
+                "ext": "mp4",
+                "protocol": "https",
+                "webpage_url": mediaURL,
+                "extractor": "generic",
+                "extractor_key": "Generic",
+                "format_id": "http-mp4",
+                "format": "http-mp4",
+                "vcodec": "h264",
+                "acodec": "aac",
+            ]
+            if let coverURL, !coverURL.isEmpty {
+                info["thumbnails"] = [["url": coverURL, "id": 0]]
+                info["thumbnail"] = coverURL
+            }
+            let data = try JSONSerialization.data(withJSONObject: info, options: [.sortedKeys])
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
     func arguments(
         url: String, format: DownloadFormat, singleVideo: Bool, useBrowserCookies: Bool = true,
-        directConnection: Bool = false
+        directConnection: Bool = false, source: Source? = nil, infoJSON: URL? = nil
     ) -> [String] {
         let fields = "%(.{filepath,timestamp,release_timestamp,upload_date,release_date,published,live_status})j"
         var arguments = [
             "--ignore-config",
             "--extractor-args", "youtube:player_js_variant=tv",
             "--no-overwrites", "--no-continue", "--part", "--no-simulate", "--progress", "--newline",
-            "--print", "before_dl:\(DownloadProcessMessage.titlePrefix)%(title)j",
             "--progress-template", "download:\(DownloadProcessMessage.progressPrefix)%(progress)j",
             "--no-quiet",
             "--print-to-file", "after_move:\(fields)", reportName
         ]
+        if let source {
+            // 通用提取器给不出可用标题，标题由解析阶段直接写回队列。
+            arguments += ["--referer", source.referer, "--user-agent", source.userAgent]
+            arguments += ["-o", source.outputTemplate]
+            if let infoJSON {
+                arguments += ["--load-info-json", infoJSON.path]
+            }
+        } else {
+            arguments += ["--print", "before_dl:\(DownloadProcessMessage.titlePrefix)%(title)j"]
+        }
         if directConnection { arguments += ["--proxy", ""] }
         if useBrowserCookies { arguments += ["--cookies-from-browser", "chrome"] }
         if singleVideo { arguments.append("--no-playlist") }
@@ -48,7 +104,9 @@ nonisolated struct DownloadFiles {
         case .originalVideo:
             break
         }
-        return arguments + ["--", url]
+        // 使用 info.json 时 yt-dlp 会忽略 URL，再传一次只会产生警告。
+        if infoJSON != nil { return arguments }
+        return arguments + ["--", source?.mediaURL ?? url]
     }
 
     var isEmpty: Bool {
@@ -69,6 +127,7 @@ nonisolated struct DownloadFiles {
             guard file.pathComponents.starts(with: root),
                   file.pathComponents.count > root.count,
                   file.lastPathComponent != reportName,
+                  file.lastPathComponent != infoName,
                   (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
                   seen.insert(file).inserted else { return nil }
             return Artifact(file: file, publication: VideoPublication.resolve(json))
@@ -102,6 +161,10 @@ nonisolated struct DownloadFiles {
         if files.fileExists(atPath: report.path) {
             try files.removeItem(at: report)
         }
+        let info = directory.appendingPathComponent(infoName)
+        if files.fileExists(atPath: info.path) {
+            try files.removeItem(at: info)
+        }
         guard try files.contentsOfDirectory(atPath: directory.path).isEmpty else { return false }
         try files.removeItem(at: directory)
         return true
@@ -126,6 +189,8 @@ nonisolated struct DownloadKey: Hashable {
             source = "youtube:\(id)"
         } else if let address = URL(string: url), let id = XiaohongshuLink.noteID(in: address) {
             source = "xiaohongshu:\(id)"
+        } else if let address = URL(string: url), let key = WeChatChannelsLink.videoKey(in: address) {
+            source = "wechatchannels:\(key)"
         } else if let address = URL(string: url), let key = BilibiliLink.videoKey(in: address) {
             source = "bilibili:\(key)"
         } else {
@@ -154,5 +219,17 @@ nonisolated struct DownloadKey: Hashable {
         }
         guard let id, id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil else { return nil }
         return id
+    }
+}
+
+extension String {
+    /// 去掉文件名里的非法字符，避免落盘失败。
+    nonisolated var sanitizedFileName: String {
+        let illegal = CharacterSet(charactersIn: "/\\:*?\"<>|\u{0}")
+        let cleaned = components(separatedBy: illegal).joined(separator: "-")
+        let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "video" }
+        // 单个文件名分量过长会让落盘失败。
+        return String(trimmed.prefix(120))
     }
 }
