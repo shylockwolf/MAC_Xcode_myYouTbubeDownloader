@@ -19,7 +19,7 @@ nonisolated enum ChromeCookieStore {
             case .keychain:
                 return "无法读取 Chrome 的安全存储密钥"
             case .keychainDenied:
-                return "系统未授权访问 Chrome 的安全存储密钥，请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中授权本应用后重试"
+                return "系统未授权访问 Chrome 的安全存储密钥。请在系统弹出的钥匙串授权提示中点击「允许」，或到「钥匙串访问」中把本应用加入 Chrome Safe Storage 的允许列表后重试"
             case .profileMissing:
                 return "未找到 Chrome 的用户数据目录"
             case .cookieMissing(let name):

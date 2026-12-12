@@ -109,8 +109,17 @@ nonisolated struct DownloadFiles {
         return arguments + ["--", source?.mediaURL ?? url]
     }
 
-    var isEmpty: Bool {
-        (try? FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty) == true
+    /// 是否已经产出可用的媒体文件。
+    ///
+    /// 报告文件、元数据文件和未完成的 `.part` 分段都不算产出。重试判断必须用它：
+    /// 视频号与抖音会在下载前写入 info.json，若按整个目录是否为空来判断，
+    /// 重试分支永远进不去。
+    var hasMediaOutput: Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.contains { name in
+            name != reportName && name != infoName
+                && !name.hasSuffix(".part") && !name.hasSuffix(".ytdl")
+        }
     }
 
     func artifacts() throws -> [Artifact] {
@@ -146,6 +155,15 @@ nonisolated struct DownloadFiles {
             let name = number == 1 ? baseName : "\(baseName) (\(number))"
             var target = destination.appendingPathComponent(name)
             if !fileExtension.isEmpty { target.appendPathExtension(fileExtension) }
+            // 批次重试会重新下载已经保存过的分段。同名且字节数一致视为同一份文件，
+            // 直接复用已保存的那份，避免产生「Part 1 (2).mp4」这类重复。
+            if number == 1,
+               let staged = Self.fileSize(of: artifact.file),
+               let existing = Self.fileSize(of: target),
+               staged == existing {
+                try? FileManager.default.removeItem(at: artifact.file)
+                return target
+            }
             // Staging and destination share a volume. RENAME_EXCL makes the move
             // fail if another file already occupies the destination.
             if renamex_np(artifact.file.path, target.path, UInt32(RENAME_EXCL)) == 0 { return target }
@@ -153,6 +171,13 @@ nonisolated struct DownloadFiles {
             if error != .EEXIST { throw POSIXError(error) }
         }
         throw CocoaError(.fileWriteFileExists)
+    }
+
+    /// 普通文件的字节数；不存在或不是普通文件时返回 nil。
+    private static func fileSize(of url: URL) -> Int? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              values.isRegularFile == true else { return nil }
+        return values.fileSize
     }
 
     func removeIfEmpty() throws -> Bool {
@@ -231,7 +256,22 @@ extension String {
         let cleaned = components(separatedBy: illegal).joined(separator: "-")
         let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "video" }
-        // 单个文件名分量过长会让落盘失败。
-        return String(trimmed.prefix(120))
+        // 文件系统限制的是 255 个 UTF-8 字节而不是字符数：一个旗帜表情占 8 字节，
+        // 按 120 个字符截断仍会超限。留出扩展名、`NH_` 前缀与重名序号的余量。
+        return trimmed.truncated(toUTF8Bytes: 200)
+    }
+
+    /// 按 UTF-8 字节数截断，不切断字符。
+    nonisolated func truncated(toUTF8Bytes limit: Int) -> String {
+        guard utf8.count > limit else { return self }
+        var result = ""
+        var used = 0
+        for character in self {
+            let width = String(character).utf8.count
+            if used + width > limit { break }
+            result.append(character)
+            used += width
+        }
+        return result.isEmpty ? "video" : result
     }
 }

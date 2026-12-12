@@ -63,6 +63,9 @@ final class DouyinResolver {
         let cookies = (try? ChromeCookieStore.cookies(named: Self.cookieNames, hostSuffix: "douyin.com")) ?? [:]
 
         let configuration = WKWebViewConfiguration()
+        // 这里会注入 Chrome 的登录 Cookie，必须用非持久存储：
+        // 默认存储会把 Cookie 落盘，关闭解析窗口也不会清除。
+        configuration.websiteDataStore = .nonPersistent()
         // 在页面脚本执行前挂钩详情接口，才能抓到已签名的响应。
         configuration.userContentController.addUserScript(
             WKUserScript(
@@ -266,7 +269,9 @@ final class DouyinResolver {
     private static func waitForPayload(in webView: WKWebView, timeout: TimeInterval) async throws -> Payload {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(400))
+            // 用 try 而不是 try?：被取消时要立即中止，否则会一直空等到超时，
+            // 期间继续占用并发下载位。
+            try await Task.sleep(for: .milliseconds(400))
             let raw = await evaluate(webView, payloadScript)
             guard let raw, !raw.isEmpty,
                   let data = raw.data(using: .utf8),

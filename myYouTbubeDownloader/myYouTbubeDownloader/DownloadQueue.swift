@@ -84,16 +84,28 @@ final class DownloadQueue: ObservableObject {
     @discardableResult
     func addLinks(_ input: String, convertToMp3: Bool) -> UUID? {
         let format: DownloadFormat = convertToMp3 ? .mp3 : .originalVideo
-        let links = input.split(whereSeparator: \.isNewline).compactMap { part -> DownloadItem? in
+        let lines = input.split(whereSeparator: \.isNewline).compactMap { part -> String? in
             var url = part.trimmingCharacters(in: .whitespacesAndNewlines)
             if let first = url.first, (first == "\"" || first == "'"), url.last == first, url.count >= 2 {
                 url = String(url.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
             }
             guard !url.isEmpty, url != "哔哩哔哩" else { return nil }
-            let xiaohongshuURL = XiaohongshuLink.extract(from: url)
-            let weChatChannelsURL = WeChatChannelsLink.extract(from: url)
-            let douyinURL = DouyinLink.extract(from: url)
-            url = xiaohongshuURL ?? weChatChannelsURL ?? douyinURL ?? BilibiliLink.extract(from: url) ?? url
+            return url
+        }
+        let extracted = lines.map { line -> (line: String, link: String?) in
+            let link = XiaohongshuLink.extract(from: line)
+                ?? WeChatChannelsLink.extract(from: line)
+                ?? DouyinLink.extract(from: line)
+                ?? BilibiliLink.extract(from: line)
+            return (line, link)
+        }
+        // 分享文案常把标题、链接和「复制此消息打开…」说明分行粘贴。
+        // 只要其中有一行识别出了分享链接，其余不含链接的行就是说明文字。
+        let hasRecognizedLink = extracted.contains { $0.link != nil }
+        let links = extracted.compactMap { entry -> DownloadItem? in
+            if hasRecognizedLink, entry.link == nil { return nil }
+            let url = entry.link ?? entry.line
+            let isShareLink = entry.link != nil
             let title: String
             if let address = URL(string: url), !address.pathExtension.isEmpty {
                 title = address.deletingPathExtension().lastPathComponent
@@ -103,7 +115,7 @@ final class DownloadQueue: ObservableObject {
             return DownloadItem(
                 url: url, key: DownloadKey(url: url, format: format),
                 publication: nil,
-                singleVideo: xiaohongshuURL != nil || weChatChannelsURL != nil || douyinURL != nil,
+                singleVideo: isShareLink,
                 title: title, status: .ready
             )
         }
@@ -291,6 +303,9 @@ final class DownloadQueue: ObservableObject {
                     }
                     update(id) { $0.title = resolved.title }
                 } catch {
+                    // 解析被取消属于「放弃」，不能覆盖成「失败」，
+                    // 否则退出时不会按放弃流程清理临时目录。
+                    guard !Task.isCancelled else { return }
                     appendLog(error.localizedDescription, to: id)
                     update(id) { $0.status = .failed }
                     return
@@ -314,7 +329,7 @@ final class DownloadQueue: ObservableObject {
                 publicFirstSite = nil
             }
             var attempt = try await download(useBrowserCookies: publicFirstSite == nil)
-            if attempt.status != 0, files.isEmpty, !Task.isCancelled {
+            if attempt.status != 0, !files.hasMediaOutput, !Task.isCancelled {
                 if let publicFirstSite {
                     appendLog("\(publicFirstSite)公开请求失败，尝试使用 Chrome 登录会话", to: id)
                     attempt = try await download(useBrowserCookies: true)
