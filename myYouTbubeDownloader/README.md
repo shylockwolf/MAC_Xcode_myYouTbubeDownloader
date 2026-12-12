@@ -2,7 +2,7 @@
 
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-3.2.0-blue.svg)
+![Version](https://img.shields.io/badge/version-3.2.1-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features
@@ -82,19 +82,25 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 
 ## 📝 Version History
 
-### v3.2.0 (Current)
+### v3.2.1 (Current)
+
+- **Signed URL refresh actually runs**: a signed address expires, so a failed download is retried once with a freshly resolved address. The retry is now gated on whether any media file was actually produced, because the metadata file written before the download used to make the staging directory look non-empty and blocked the retry.
+- **Session kept in memory only**: the Douyin web view uses a non-persistent data store, so the imported Chrome session is never written to the app's on-disk web storage.
+- **Stable queue identity**: the Douyin deduplication key now checks the host and the `/video/<id>` path, so a numeric URL on another site is no longer treated as the same task.
+- **Cancelling during resolution**: abandoning a task while its link is being resolved now keeps the abandoned state and cleans up its staging directory, and the Douyin polling loop stops immediately instead of waiting out its timeout.
+- **Collision-free retries**: re-running a batch that partly succeeded reuses files already saved instead of writing `Part 1 (2).mp4`.
+- **Byte-based file names**: titles are truncated by UTF-8 bytes rather than character count, so emoji-heavy titles no longer exceed the file-system limit.
+- **Clearer keychain error**: an unauthorized Chrome keychain read now points at the keychain prompt instead of suggesting Full Disk Access, which was not the cause.
+- **Version Bump**: All version references updated to 3.2.1.
+
+### v3.2.0
 
 - **Douyin support**: Douyin links (`douyin.com/video/...`, `iesdouyin.com/share/video/...`) and short links (`v.douyin.com/...`) can be downloaded like any other source. The whole share text can be pasted and the link is extracted from it.
 - **Signature handled by Douyin's own script**: the Douyin detail API signs every request with an `a_bogus` value that its front-end JavaScript computes per request, so there is no static way to call it. The app therefore runs the page in an off-screen web view, lets Douyin compute the signature, and reads the signed media address back out of the page. The yt-dlp Douyin extractor cannot be used for this, because it still expects the signature to be missing.
 - **Chrome session reused when available**: the Douyin cookies are read from Chrome the same way the WeChat Channels support does, which makes the site less likely to challenge the request. The video information is public, so a missing or unreadable Chrome session does not stop the download.
 - **Cover art for MP3**: the cover image is injected through a generated info file, which lets yt-dlp skip the extractor and embed the cover into the MP3.
 - **Consistent naming**: the publish time returned by the Douyin API is used for the same `NH_` prefix that other sources use.
-- **Signed URL refresh**: a signed address expires, so a failed download is retried once with a freshly resolved address. The retry is gated on whether any media file was actually produced, so the metadata file written before the download no longer blocks it.
-- **Session kept in memory only**: the Douyin web view uses a non-persistent data store, so the imported Chrome session is never written to the app's on-disk web storage.
-- **Stable queue identity**: the Douyin deduplication key now checks the host and the `/video/<id>` path, so a numeric URL on another site is no longer treated as the same task.
-- **Cancelling during resolution**: abandoning a task while its link is being resolved now keeps the abandoned state and cleans up its staging directory, and the Douyin polling loop stops immediately instead of waiting out its timeout.
-- **Collision-free retries**: re-running a batch that partly succeeded reuses files already saved instead of writing `Part 1 (2).mp4`.
-- **Byte-based file names**: titles are truncated by UTF-8 bytes rather than character count, so emoji-heavy titles no longer exceed the file-system limit.
+- **Signed URL refresh**: a signed address expires, so a failed download is retried once with a freshly resolved address.
 - **WeChat Channels support**: WeChat Channels share links (`weixin.qq.com/sph/...`) can now be downloaded like any other source. The share text can be pasted directly and the link is extracted from it.
 - **Two-hop resolution**: a Channels link is first translated by the Yuanbao API into a playable address carrying a temporary credential, then that address is exchanged with the Channels feed API for a signed CDN media URL. Both hops run inside the app, so no extra tooling is needed.
 - **Native Chrome cookie access**: the Yuanbao session is read straight from Chrome. The app derives the AES key from the `Chrome Safe Storage` keychain entry with PBKDF2, decrypts the cookie database, and sends the three required cookies. Nothing is written to disk and no Python dependency is introduced.
