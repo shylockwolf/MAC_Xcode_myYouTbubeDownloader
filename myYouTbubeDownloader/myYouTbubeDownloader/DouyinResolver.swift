@@ -40,6 +40,11 @@ final class DouyinResolver {
         }
     }
 
+    /// 抖音解析专用的持久数据存储标识，跨启动复用。
+    /// 抖音 Argus 风控区分「回访」与「全新访客」：非持久存储每次都是全新会话、
+    /// 页面 JS 算出的 ttwid/msToken 也留不住，必然反复触发 jsvmprt 挑战页。
+    private static let dataStoreIdentifier = UUID(uuidString: "6F3B2A71-9C4E-4D08-B5A2-1D7E8C9F0A63")!
+
     /// 抖音站点会用到的 Cookie，缺失会被风控拦下。
     private static let cookieNames = [
         "ttwid", "s_v_web_id", "__ac_nonce", "sessionid", "sessionid_ss", "sid_tt", "sid_guard",
@@ -63,9 +68,9 @@ final class DouyinResolver {
         let cookies = (try? ChromeCookieStore.cookies(named: Self.cookieNames, hostSuffix: "douyin.com")) ?? [:]
 
         let configuration = WKWebViewConfiguration()
-        // 这里会注入 Chrome 的登录 Cookie，必须用非持久存储：
-        // 默认存储会把 Cookie 落盘，关闭解析窗口也不会清除。
-        configuration.websiteDataStore = .nonPersistent()
+        // 用独立于应用默认数据的持久存储：既能让挑战脚本产出的 ttwid/msToken
+        // 在多次解析间累积（像真实浏览器回访），又不污染默认存储。
+        configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.dataStoreIdentifier)
         // 在页面脚本执行前挂钩详情接口，才能抓到已签名的响应。
         configuration.userContentController.addUserScript(
             WKUserScript(
@@ -75,7 +80,12 @@ final class DouyinResolver {
             )
         )
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: configuration)
-        // 屏幕外的窗口：让页面保持在渲染状态，媒体才会真正去取。
+        // WebKit 默认 UA 是 Safari，与注入的 Chrome Cookie 指纹不一致会被风控盯上。
+        // 显式设成与短链跳转、真实 Chrome 一致的 UA。
+        webView.customUserAgent = Self.userAgent
+        // 完全离屏（-10000）的窗口不参与合成，页面的 requestAnimationFrame /
+        // visibilityState 会被停摆，抖音的 jsvmprt 挑战脚本跑不完。
+        // 改为放到主屏内但透明 + 置底 + 忽略鼠标：既参与渲染，又不打扰用户。
         let window = NSWindow(
             contentRect: webView.frame,
             styleMask: [.borderless],
@@ -83,7 +93,15 @@ final class DouyinResolver {
             defer: false
         )
         window.contentView = webView
-        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        if let screen = NSScreen.main {
+            let origin = NSPoint(
+                x: screen.frame.midX - webView.frame.width / 2,
+                y: screen.frame.midY - webView.frame.height / 2
+            )
+            window.setFrameOrigin(origin)
+        }
         window.orderFront(nil)
 
         defer {
@@ -170,7 +188,7 @@ final class DouyinResolver {
         }
     }
 
-    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"
+    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 
     // MARK: - Cookie 注入
 

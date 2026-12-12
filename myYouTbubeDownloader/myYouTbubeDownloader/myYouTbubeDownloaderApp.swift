@@ -23,6 +23,7 @@ struct myYouTbubeDownloaderApp: App {
     var body: some Scene {
         WindowGroup("下载管理器", id: "main") {
             ContentView(downloads: subscriptions.downloads, subscriptions: subscriptions)
+                .environmentObject(subscriptions.downloads)
                 .onAppear { subscriptions.start() }
         }
         .defaultSize(width: 1060, height: 650)
@@ -31,6 +32,15 @@ struct myYouTbubeDownloaderApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
         }
+
+        // 每个下载任务可打开独立日志窗口，value 为 DownloadItem 的 UUID 字符串。
+        WindowGroup("下载日志", id: "download-log", for: String.self) { $windowID in
+            DownloadLogWindow(windowID: $windowID)
+                .environmentObject(subscriptions.downloads)
+        }
+        .defaultSize(width: 620, height: 460)
+        .windowResizability(.contentMinSize)
+
         Settings {
             YouTubeAPISettingsView()
         }

@@ -255,7 +255,7 @@ final class DownloadQueue: ObservableObject {
 
         do {
             let path = try locateDownloader()
-            let files = try DownloadFiles(destination: destination)
+            var files = try DownloadFiles(destination: destination)
             workspaces[id] = files
             appendLog(url, to: id)
 
@@ -329,14 +329,20 @@ final class DownloadQueue: ObservableObject {
                 publicFirstSite = nil
             }
             var attempt = try await download(useBrowserCookies: publicFirstSite == nil)
+            // B 站的 CDN 节点由服务端分配，偶尔会分到拒绝连接的坏节点（Connection refused）。
+            // yt-dlp 只对同一个域名重试，不会换节点；重新跑一次完整流程能拿到新节点。
+            // 放在 hasMediaOutput 判断之前：坏节点可能在 .part 之外留下已完成的音频流，
+            // 那样 hasMediaOutput 会误判为「有产出」而跳过重试。
+            let isBilibili = address.map(BilibiliLink.matches) == true
+            if isBilibili, attempt.status != 0, !Task.isCancelled {
+                let reason = attempt.http412 ? "B 站返回 HTTP 412" : "B 站节点连接失败"
+                appendLog("\(reason)，重新请求新节点重试", to: id)
+                attempt = try await download(useBrowserCookies: false, directConnection: true)
+            }
             if attempt.status != 0, !files.hasMediaOutput, !Task.isCancelled {
                 if let publicFirstSite {
                     appendLog("\(publicFirstSite)公开请求失败，尝试使用 Chrome 登录会话", to: id)
                     attempt = try await download(useBrowserCookies: true)
-                } else if address.map(BilibiliLink.matches) == true {
-                    let reason = attempt.http412 ? "B 站返回 HTTP 412" : "B 站首次请求失败"
-                    appendLog("\(reason)，尝试公开直连", to: id)
-                    attempt = try await download(useBrowserCookies: false, directConnection: true)
                 } else if isWeChatChannels {
                     // 签名直链会过期，需要重新解析换一条新的签名地址。
                     appendLog("视频号直链可能已过期，重新解析后重试", to: id)

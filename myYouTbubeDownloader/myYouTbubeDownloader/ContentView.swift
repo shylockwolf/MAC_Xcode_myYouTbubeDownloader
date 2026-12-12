@@ -5,6 +5,7 @@ struct ContentView: View {
     @ObservedObject var downloads: DownloadQueue
     @ObservedObject var subscriptions: SubscriptionsModel
     @ObservedObject private var scheduler = SubscriptionScheduler.shared
+    @Environment(\.openWindow) private var openWindow
 
     @State private var selection: Page? = .downloads
     @State private var selectedDownloads: Set<UUID> = []
@@ -141,6 +142,9 @@ struct ContentView: View {
                     Button("放弃全部下载", systemImage: "stop") { downloads.abandon() }
                         .help("放弃正在下载或等待中的任务并清理临时文件")
                 }
+                Button("一键退出", systemImage: "power") { NSApp.terminate(nil) }
+                    .labelStyle(.titleAndIcon)
+                    .help("退出应用")
             case .subscriptions:
                 Button("刷新", systemImage: "arrow.clockwise", action: subscriptions.refresh)
                     .labelStyle(.titleAndIcon)
@@ -202,6 +206,16 @@ struct ContentView: View {
                         progressView(for: item)
                     }
                     .width(min: 110, ideal: 145)
+                    TableColumn("日志") { item in
+                        Button {
+                            openWindow(id: "download-log", value: item.id.uuidString)
+                        } label: {
+                            Label("查看", systemImage: "doc.text.magnifyingglass")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("打开该任务的独立日志窗口")
+                    }
+                    .width(min: 72, ideal: 82)
                 }
                 .alternatingRowBackgrounds(.disabled)
                 .onDeleteCommand { downloads.remove(selectedDownloads) }
@@ -330,6 +344,11 @@ struct ContentView: View {
         if items.count == 1, let item = items.first, item.status == .failed {
             Button("重试", systemImage: "arrow.clockwise") { downloads.retry(item.id) }
         }
+        if items.count == 1, let item = items.first {
+            Button("查看日志", systemImage: "doc.text.magnifyingglass") {
+                openWindow(id: "download-log", value: item.id.uuidString)
+            }
+        }
         if !files.isEmpty {
             Button("在 Finder 中显示", systemImage: "folder") {
                 NSWorkspace.shared.activateFileViewerSelecting(files)
@@ -346,20 +365,37 @@ struct InspectorLog: View {
     let title: String
     let lines: [String]
     @State private var expanded = true
+    @State private var copied = false
 
     var body: some View {
-        DisclosureGroup(title, isExpanded: $expanded) {
+        DisclosureGroup {
             if lines.isEmpty {
                 Text("暂无日志").font(.caption).foregroundStyle(.secondary).padding(.top, 6)
             } else {
+                HStack {
+                    Spacer()
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    } label: {
+                        Label(copied ? "已复制" : "复制日志", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(lines.isEmpty)
+                }
                 Text(lines.joined(separator: "\n"))
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(9)
                     .background(.quaternary, in: .rect(cornerRadius: 7))
-                    .padding(.top, 6)
+                    .padding(.top, 2)
             }
+        } label: {
+            Text(title)
         }
     }
 }
