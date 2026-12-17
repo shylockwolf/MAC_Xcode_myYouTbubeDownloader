@@ -462,63 +462,105 @@ struct SubscriptionLogSheet: View {
     }
 }
 
-struct ScheduleView: View {
+struct DownloadScheduleSection: View {
     @ObservedObject var scheduler: SubscriptionScheduler
     @ObservedObject var subscriptions: SubscriptionsModel
     @ObservedObject var downloads: DownloadQueue
+    @Binding var isExpanded: Bool
     @State private var now = Date()
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        Form {
-            Section("计划") {
-                Toggle("定时自动下载", isOn: Binding(
-                    get: { scheduler.isScheduled },
-                    set: {
-                        scheduler.isScheduled = $0
-                        scheduler.saveAndRefresh()
-                    }
-                ))
-                DatePicker("每天执行时间", selection: Binding(
-                    get: { scheduler.scheduledTime },
-                    set: {
-                        scheduler.scheduledTime = $0
-                        scheduler.saveAndRefresh(timeChanged: true)
-                    }
-                ), displayedComponents: .hourAndMinute)
-                Picker("抓取范围", selection: $subscriptions.hours) {
-                    ForEach(subscriptions.hourOptions, id: \.self) { hour in
-                        Text("过去 \(hour) 小时").tag(hour)
-                    }
+        DisclosureGroup(isExpanded: $isExpanded) {
+            ViewThatFits(in: .vertical) {
+                details.fixedSize(horizontal: false, vertical: true)
+                ScrollView { details }
+            }
+            .frame(maxHeight: 190)
+            .padding(.top, 10)
+        } label: {
+            HStack(spacing: 8) {
+                Label("定时下载", systemImage: "clock")
+                    .font(.headline)
+                    .fixedSize()
+                Spacer(minLength: 4)
+                Text(scheduler.isScheduled ? "下次执行 \(nextRun)" : "已关闭")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .onReceive(clock) { now = $0 }
+    }
+
+    private var details: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 24) {
+                settings
+                runStatus
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 12) {
+                settings
+                Divider()
+                runStatus
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("定时自动下载", isOn: Binding(
+                get: { scheduler.isScheduled },
+                set: {
+                    scheduler.isScheduled = $0
+                    scheduler.saveAndRefresh()
                 }
-                .disabled(subscriptions.isLoading)
-                Picker("下载格式", selection: $downloads.convertToMp3) {
-                    Text("MP3").tag(true)
-                    Text("MP4").tag(false)
+            ))
+            .toggleStyle(.switch)
+            DatePicker("每天执行时间", selection: Binding(
+                get: { scheduler.scheduledTime },
+                set: {
+                    scheduler.scheduledTime = $0
+                    scheduler.saveAndRefresh(timeChanged: true)
+                }
+            ), displayedComponents: .hourAndMinute)
+            Picker("抓取范围", selection: $subscriptions.hours) {
+                ForEach(subscriptions.hourOptions, id: \.self) { hour in
+                    Text("过去 \(hour) 小时").tag(hour)
                 }
             }
-            Section("运行状态") {
-                LabeledContent("下次执行", value: nextRun)
-                if let occurrence = scheduler.lastScheduledOccurrence {
-                    LabeledContent("上次计划时间", value: occurrence.formatted(date: .abbreviated, time: .shortened))
+            .disabled(subscriptions.isLoading)
+            Picker("下载格式", selection: $downloads.convertToMp3) {
+                Text("MP3").tag(true)
+                Text("MP4").tag(false)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private var runStatus: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let occurrence = scheduler.lastScheduledOccurrence {
+                LabeledContent("上次计划时间", value: occurrence.formatted(date: .abbreviated, time: .shortened))
+            }
+            LabeledContent("上次运行", value: scheduler.lastTriggered)
+            if subscriptions.isLoading {
+                ProgressView("正在获取订阅")
+            } else {
+                if subscriptions.failedCount > 0 {
+                    Button("重试 \(subscriptions.failedCount) 条失败详情", action: subscriptions.retryDetails)
                 }
-                LabeledContent("上次运行", value: scheduler.lastTriggered)
-                if subscriptions.isLoading {
-                    ProgressView("正在获取订阅")
-                } else {
-                    if subscriptions.failedCount > 0 {
-                        Button("重试 \(subscriptions.failedCount) 条失败详情", action: subscriptions.retryDetails)
-                    }
-                    if subscriptions.pendingCount > 0 {
-                        Button("继续检查 \(subscriptions.pendingCount) 条视频", action: subscriptions.continueChecking)
-                    }
+                if subscriptions.pendingCount > 0 {
+                    Button("继续检查 \(subscriptions.pendingCount) 条视频", action: subscriptions.continueChecking)
                 }
             }
         }
-        .formStyle(.grouped)
-        .frame(maxWidth: 650)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onReceive(clock) { now = $0 }
+        .font(.callout)
+        .controlSize(.small)
     }
 
     private var nextRun: String {

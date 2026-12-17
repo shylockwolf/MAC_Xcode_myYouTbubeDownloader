@@ -4,12 +4,12 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var downloads: DownloadQueue
     @ObservedObject var subscriptions: SubscriptionsModel
-    @ObservedObject private var scheduler = SubscriptionScheduler.shared
     @Environment(\.openWindow) private var openWindow
 
     @State private var selection: Page? = .downloads
     @State private var selectedDownloads: Set<UUID> = []
     @State private var selectedVideo: String?
+    @State private var showingSchedule = false
     @State private var showingDownloadInspector = true
     @State private var showingSubscriptionInspector = false
     @State private var showingAddLinks = false
@@ -19,14 +19,12 @@ struct ContentView: View {
     private enum Page: String, CaseIterable, Identifiable {
         case downloads = "下载"
         case subscriptions = "YouTube 订阅"
-        case schedule = "定时下载"
 
         var id: Self { self }
         var symbol: String {
             switch self {
             case .downloads: "tray.and.arrow.down"
             case .subscriptions: "play.rectangle"
-            case .schedule: "clock"
             }
         }
     }
@@ -41,20 +39,8 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             List(Page.allCases, selection: $selection) { item in
-                Label {
-                    if item == .schedule, scheduler.isScheduled {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.rawValue)
-                            Text("每天 \(scheduler.scheduledTime.formatted(date: .omitted, time: .shortened))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text(item.rawValue)
-                    }
-                } icon: {
-                    Image(systemName: item.symbol)
-                }
-                .tag(item)
+                Label(item.rawValue, systemImage: item.symbol)
+                    .tag(item)
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 155, ideal: 180, max: 235)
@@ -109,19 +95,28 @@ struct ContentView: View {
         switch page {
         case .downloads: $showingDownloadInspector
         case .subscriptions: $showingSubscriptionInspector
-        case .schedule: .constant(false)
         }
     }
 
     @ViewBuilder
     private var detail: some View {
         switch page {
-        case .downloads: downloadTable
+        case .downloads:
+            VStack(spacing: 0) {
+                DownloadScheduleSection(
+                    scheduler: .shared,
+                    subscriptions: subscriptions,
+                    downloads: downloads,
+                    isExpanded: $showingSchedule
+                )
+                Divider()
+                downloadTable
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         case .subscriptions:
             SubscriptionsView(model: subscriptions, downloads: downloads, selection: $selectedVideo) {
                 showingSubscriptionLog = true
             }
-        case .schedule: ScheduleView(scheduler: scheduler, subscriptions: subscriptions, downloads: downloads)
         }
     }
 
@@ -164,15 +159,11 @@ struct ContentView: View {
                 } label: {
                     Label("更多操作", systemImage: "ellipsis")
                 }
-            case .schedule:
-                EmptyView()
             }
         }
-        if page != .schedule {
-            ToolbarItem(placement: .primaryAction) {
-                Button("检查器", systemImage: "sidebar.right") { inspectorBinding.wrappedValue.toggle() }
-                    .help(inspectorBinding.wrappedValue ? "收起检查器" : "显示检查器")
-            }
+        ToolbarItem(placement: .primaryAction) {
+            Button("检查器", systemImage: "sidebar.right") { inspectorBinding.wrappedValue.toggle() }
+                .help(inspectorBinding.wrappedValue ? "收起检查器" : "显示检查器")
         }
     }
 

@@ -1,13 +1,17 @@
+<p align="center">
+  <img src="myYouTbubeDownloader/icon.png" width="160" alt="MyYouTubeDownloader icon">
+</p>
+
 # MyYouTubeDownloader
 
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-3.2.1-blue.svg)
+![Version](https://img.shields.io/badge/version-3.3.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features
 
-- **One Mac window** brings together Downloads, YouTube Subscriptions, and Scheduled Downloads. The collapsible inspector shows details, progress, and logs for the selected item.
+- **One Mac window** brings together the download queue, its schedule controls, and YouTube subscriptions. The collapsible inspector shows details, progress, and logs for the selected item.
 - **Batch queue** accepts one link per line and runs up to three downloads at once. Select multiple items to start, abandon, or remove them together. Completed items are available for the current session.
 - **Video and MP3** output supports thumbnail embedding for MP3 when a thumbnail is available. Weibo short links can be expanded automatically, and Bilibili links are retried over a direct connection when the server rejects the request.
 - **Share text**: paste the whole share message instead of the raw link. Xiaohongshu notes, WeChat Channels posts, Douyin videos (including `v.douyin.com` short links), and Bilibili videos (including `b23.tv` short links) are recognized automatically. When the message spans several lines and one of them holds a link, the remaining lines are treated as description text rather than separate tasks.
@@ -54,7 +58,7 @@ For faster public video lookups, open **Settings** (**⌘,**) or **YouTube Data 
 
 ### Scheduled downloads
 
-Open **定时下载** (Scheduled Downloads) to enable the schedule and choose the daily time, shared subscription range, and output format. The page shows the next scheduled time and the previous scheduled time and status. Moving the schedule later in the same day can schedule another run that day. Scheduled runs queue the videos confirmed in that pass and surface any items still pending or needing a retry.
+The **定时下载** (Scheduled Downloads) section above the queue in **下载** (Downloads) starts collapsed. Its header shows the next scheduled time or whether scheduling is off. Expand it to enable scheduling, choose the daily time, shared subscription range, and output format, or check the last run. Moving the schedule later in the same day can schedule another run that day. Scheduled runs queue the videos confirmed in that pass and surface any items still pending or needing a retry.
 
 ## 🏗️ Project structure
 
@@ -82,7 +86,19 @@ Open **定时下载** (Scheduled Downloads) to enable the schedule and choose th
 
 ## 📝 Version History
 
-### v3.2.1 (Current)
+### v3.3.0 (Current)
+
+- Moved scheduled downloads into a collapsible section above the download queue. Schedule settings, run status, and controls for pending or failed subscription checks are available alongside the queue.
+- The sidebar now has two entries, **下载** (Downloads) and **YouTube 订阅** (YouTube Subscriptions). Existing schedule preferences carry over.
+- Refreshed the application icon with a metallic dark badge and an orange download arrow, and updated the icon shown in this README.
+
+### v3.2.2
+
+- Added a separate log window for each download, a button to copy logs, and a toolbar button to quit the app.
+- Improved support for multiline share messages and changed Bilibili retries to request a new connection when the first attempt fails.
+- Moved the Douyin web view to a dedicated data store that persists across launches.
+
+### v3.2.1
 
 - **Signed URL refresh actually runs**: a signed address expires, so a failed download is retried once with a freshly resolved address. The retry is now gated on whether any media file was actually produced, because the metadata file written before the download used to make the staging directory look non-empty and blocked the retry.
 - **Session kept in memory only**: the Douyin web view uses a non-persistent data store, so the imported Chrome session is never written to the app's on-disk web storage.
