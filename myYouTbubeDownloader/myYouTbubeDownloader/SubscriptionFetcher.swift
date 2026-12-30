@@ -176,54 +176,54 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
     private nonisolated func fetchFeed(
         path: String, since cutoff: Date, request: FetchRequest, log: (String) -> Void
     ) throws -> (candidates: [VideoItem], pending: [VideoItem]) {
-        var feed = try runFeed(path: path, request: request, log: log)
-        var parsed = parseFeed(feed.output, cutoff: cutoff)
-        // 登录凭据在请求过程中被 YouTube 轮换时，进程仍会以 0 退出并返回空列表。
-        // 重新读取一次 Chrome Cookie 再试，仍为空则明确报错，避免把鉴权失败当成“没有新视频”。
-        if parsed.seen == 0, Self.reportsInvalidCookies(feed.diagnostics) {
-            log("Chrome 中的 YouTube 登录凭据在请求过程中失效，重新读取 Chrome Cookie 后重试")
-            feed = try runFeed(path: path, request: request, log: log)
-            parsed = parseFeed(feed.output, cutoff: cutoff)
-            if parsed.seen == 0, Self.reportsInvalidCookies(feed.diagnostics) {
-                throw FetchError.feedFailed("Chrome 中的 YouTube 登录状态已失效，请在 Chrome 中刷新 YouTube（必要时重新登录）后重试")
+        let arguments = [
+            "--cookies-from-browser", "chrome",
+            "--extractor-args", "youtube:player_client=mweb",
+            "--extractor-args", "youtubetab:approximate_date",
+            "--dump-json", "--skip-download", "--flat-playlist",
+            "https://www.youtube.com/feed/subscriptions"
+        ]
+        let retryDelays = [0, 5, 20]
+        var sawInvalidCookies = false
+
+        for (attempt, delay) in retryDelays.enumerated() {
+            if delay > 0 {
+                log("订阅请求的登录状态未能确认，\(delay) 秒后重新读取 Chrome Cookie（第 \(attempt)/\(retryDelays.count - 1) 次重试）")
+                try request.waitForRetry(seconds: delay)
             }
-        }
-        if !feed.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, parsed.seen == 0 {
-            throw FetchError.feedFailed("无法解析视频列表")
+
+            let feed = try request.run(path: path, arguments: arguments, timeout: 300, log: log)
+            log("订阅列表进程退出状态 \(feed.status)")
+            let parsed = parseFeed(feed.output, cutoff: cutoff)
+            if feed.invalidAccountCookies, feed.status != 0 || parsed.seen == 0 {
+                sawInvalidCookies = true
+                continue
+            }
+            guard feed.status == 0 else {
+                throw FetchError.feedFailed(feed.lastDiagnostic ?? "退出状态 \(feed.status)")
+            }
+            if parsed.seen == 0 {
+                guard feed.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw FetchError.feedFailed("无法解析视频列表")
+                }
+                // 已出现登录失效时，空列表不足以确认重试恢复了会话。
+                if sawInvalidCookies { continue }
+            }
+            if feed.invalidAccountCookies {
+                log("获取列表期间登录凭据失效，已返回 \(parsed.seen) 条，订阅列表可能不完整")
+            } else if sawInvalidCookies {
+                log("重新读取 Chrome Cookie 后已成功获取订阅列表")
+            }
+
+            let ordered = parsed.dated + parsed.undated
+            let first = Array(ordered.prefix(Self.detailPassSize))
+            let pending = Array(ordered.dropFirst(Self.detailPassSize))
+            log("轻量列表 \(parsed.seen) 条，预筛明显过旧 \(parsed.oldCount) 条")
+            log("本轮获取 \(first.count) 条详情，其中 \(max(0, first.count - parsed.dated.count)) 条日期未知，剩余 \(pending.count) 条待检查")
+            return (first, pending)
         }
 
-        let ordered = parsed.dated + parsed.undated
-        let first = Array(ordered.prefix(Self.detailPassSize))
-        let pending = Array(ordered.dropFirst(Self.detailPassSize))
-        log("轻量列表 \(parsed.seen) 条，预筛明显过旧 \(parsed.oldCount) 条")
-        log("本轮获取 \(first.count) 条详情，其中 \(max(0, first.count - parsed.dated.count)) 条日期未知，剩余 \(pending.count) 条待检查")
-        return (first, pending)
-    }
-
-    private nonisolated func runFeed(
-        path: String, request: FetchRequest, log: (String) -> Void
-    ) throws -> (output: String, diagnostics: [String], status: Int32) {
-        let feed = try request.run(
-            path: path,
-            arguments: [
-                "--cookies-from-browser", "chrome",
-                "--extractor-args", "youtube:player_client=mweb",
-                "--extractor-args", "youtubetab:approximate_date",
-                "--dump-json", "--skip-download", "--flat-playlist",
-                "https://www.youtube.com/feed/subscriptions"
-            ],
-            timeout: 300,
-            log: log
-        )
-        log("订阅列表进程退出状态 \(feed.status)")
-        guard feed.status == 0 else {
-            throw FetchError.feedFailed(feed.diagnostics.last ?? "退出状态 \(feed.status)")
-        }
-        return feed
-    }
-
-    private nonisolated static func reportsInvalidCookies(_ diagnostics: [String]) -> Bool {
-        diagnostics.contains { $0.localizedCaseInsensitiveContains("account cookies are no longer valid") }
+        throw FetchError.feedFailed("重试后仍无法确认 YouTube 登录状态。请在 Chrome 中刷新 YouTube 的「订阅内容」页面，确认已登录后重试")
     }
 
     private nonisolated func parseFeed(
@@ -396,6 +396,7 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
 
     private nonisolated final class FetchRequest: @unchecked Sendable {
         private let lock = NSLock()
+        private let cancellationSignal = DispatchSemaphore(value: 0)
         private var cancelled = false
         private var process: Process?
         private var networkTask: URLSessionDataTask?
@@ -410,6 +411,12 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
                 if let process, process.isRunning { process.terminate() }
                 networkTask?.cancel()
             }
+            cancellationSignal.signal()
+        }
+
+        func waitForRetry(seconds: Int) throws {
+            _ = cancellationSignal.wait(timeout: .now() + .seconds(seconds))
+            if isCancelled { throw CancellationError() }
         }
 
         func run(_ request: URLRequest, session: URLSession) throws -> (Data, HTTPURLResponse) {
@@ -446,7 +453,7 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
             arguments: [String],
             timeout: TimeInterval,
             log: (String) -> Void
-        ) throws -> (output: String, diagnostics: [String], status: Int32) {
+        ) throws -> (output: String, lastDiagnostic: String?, invalidAccountCookies: Bool, status: Int32) {
             // Keep stdout intact through process exit, including the final JSON line.
             let files = FileManager.default
             let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -464,7 +471,8 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
             let diagnosticReader = try FileHandle(forReadingFrom: stderr)
             defer { try? diagnosticReader.close() }
             var pendingDiagnostics = Data()
-            var diagnostics: [String] = []
+            var lastDiagnostic: String?
+            var invalidAccountCookies = false
 
             func readDiagnostics(final: Bool = false) throws {
                 if let data = try diagnosticReader.readToEnd() { pendingDiagnostics.append(data) }
@@ -475,8 +483,10 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
                     let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !line.isEmpty else { continue }
                     let entry = String(line.prefix(900))
-                    diagnostics.append(entry)
-                    if diagnostics.count > 500 { diagnostics.removeFirst(diagnostics.count - 500) }
+                    lastDiagnostic = entry
+                    if line.localizedCaseInsensitiveContains("account cookies are no longer valid") {
+                        invalidAccountCookies = true
+                    }
                     log("[yt-dlp] \(entry)")
                 }
             }
@@ -515,7 +525,7 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
             if isCancelled { throw CancellationError() }
             try readDiagnostics(final: true)
             let output = try String(contentsOf: stdout, encoding: .utf8)
-            return (output, diagnostics, command.terminationStatus)
+            return (output, lastDiagnostic, invalidAccountCookies, command.terminationStatus)
         }
 
         private final class NetworkResponse: @unchecked Sendable {

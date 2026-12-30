@@ -6,7 +6,7 @@
 
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-3.3.1-blue.svg)
+![Version](https://img.shields.io/badge/version-3.3.2-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features
@@ -86,7 +86,11 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 
 ## 📝 Version History
 
-### v3.3.1 (Current)
+### v3.3.2 (Current)
+
+- When YouTube subscription fetching reports invalid account cookies and fails or returns no entries, the app waits 5 seconds before reading the Chrome cookies again. It waits another 20 seconds before the final retry. If the session still cannot be confirmed, the app prompts the user to refresh YouTube's Subscriptions page in Chrome.
+
+### v3.3.1
 
 - **Rotated-cookie detection**: when YouTube rotates the Chrome account cookies during a subscription fetch, yt-dlp still exits with status 0 and an empty list. The app now reads yt-dlp's cookie warning, re-reads the Chrome cookies and retries once, then reports an actionable error instead of treating the failure as "no new videos".
 - **Version Bump**: All version references updated to 3.3.1.
