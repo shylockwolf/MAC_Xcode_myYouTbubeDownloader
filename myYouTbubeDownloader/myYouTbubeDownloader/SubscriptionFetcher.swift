@@ -39,11 +39,17 @@ nonisolated struct VideoItem: Identifiable, Sendable {
     }
 }
 
+nonisolated enum SubscriptionSource: String, Sendable {
+    case chrome
+    case googleOAuth
+}
+
 nonisolated struct SubscriptionFetchResult: Sendable {
     let videos: [VideoItem]
     let failedDetails: [VideoItem]
     let pendingDetails: [VideoItem]
     let window: ClosedRange<Date>
+    let source: SubscriptionSource
 }
 
 // MARK: - YouTube订阅获取器
@@ -62,21 +68,24 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
         currentRequest = nil
     }
 
-    func fetchVideos(hours: Int, referenceTime: Date = Date()) -> AnyPublisher<SubscriptionFetchResult, Error> {
+    func fetchVideos(
+        hours: Int, referenceTime: Date = Date(), source: SubscriptionSource = .chrome
+    ) -> AnyPublisher<SubscriptionFetchResult, Error> {
         let window = referenceTime.addingTimeInterval(-Double(hours) * 3600)...referenceTime
-        return fetch(window: window, retrying: nil)
+        return fetch(window: window, source: source, retrying: nil)
     }
 
     func retryDetails(_ result: SubscriptionFetchResult) -> AnyPublisher<SubscriptionFetchResult, Error> {
-        fetch(window: result.window, retrying: result)
+        fetch(window: result.window, source: result.source, retrying: result)
     }
 
     func continueChecking(_ result: SubscriptionFetchResult) -> AnyPublisher<SubscriptionFetchResult, Error> {
-        fetch(window: result.window, retrying: result, continuePending: true)
+        fetch(window: result.window, source: result.source, retrying: result, continuePending: true)
     }
 
     private func fetch(
         window: ClosedRange<Date>,
+        source: SubscriptionSource,
         retrying previous: SubscriptionFetchResult?,
         continuePending: Bool = false
     ) -> AnyPublisher<SubscriptionFetchResult, Error> {
@@ -98,11 +107,36 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
         return Future<SubscriptionFetchResult, Error> { promise in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    let ytDlpPath = try YtDlpLocator.shared.locate()
                     let dateFormatter = DateFormatter()
                     dateFormatter.locale = Locale(identifier: "en_US_POSIX")
                     dateFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss XXX"
                     log("筛选窗口 \(dateFormatter.string(from: window.lowerBound)) 至 \(dateFormatter.string(from: window.upperBound))")
+
+                    var oauthSession: URLSession?
+                    defer { oauthSession?.finishTasksAndInvalidate() }
+                    let loadFeed: () throws -> (candidates: [VideoItem], pending: [VideoItem])
+                    let loadDetails: ([VideoItem]) throws -> (videos: [VideoItem], failed: [VideoItem])
+                    switch source {
+                    case .chrome:
+                        let path = try YtDlpLocator.shared.locate()
+                        loadFeed = { try self.fetchFeed(path: path, since: window.lowerBound, request: request, log: log) }
+                        loadDetails = { try self.fetchDetails(for: $0, path: path, request: request, log: log) }
+                    case .googleOAuth:
+                        log("使用 Google OAuth 获取 YouTube 订阅")
+                        let session = YouTubeDataAPI.makeSession()
+                        oauthSession = session
+                        let send: YouTubeOAuthSubscriptions.Send = { try request.run($0, session: session) }
+                        let token = try YouTubeOAuth.accessToken(send: send)
+                        let api = YouTubeOAuthSubscriptions(accessToken: token, send: send)
+                        loadFeed = {
+                            let videos = try api.recentUploads(since: window.lowerBound, log: log)
+                            let first = Array(videos.prefix(Self.detailPassSize))
+                            let pending = Array(videos.dropFirst(Self.detailPassSize))
+                            log("本轮获取 \(first.count) 条详情，剩余 \(pending.count) 条待检查")
+                            return (first, pending)
+                        }
+                        loadDetails = { try api.details(for: $0, log: log) }
+                    }
 
                     let candidates: [VideoItem]
                     let pending: [VideoItem]
@@ -119,13 +153,11 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
                         log("重试 \(candidates.count) 条视频详情")
                     } else {
                         log("开始获取 YouTube 订阅列表")
-                        (candidates, pending) = try self.fetchFeed(
-                            path: ytDlpPath, since: window.lowerBound, request: request, log: log
-                        )
+                        (candidates, pending) = try loadFeed()
                         priorFailures = []
                     }
 
-                    let details = try self.fetchDetails(for: candidates, path: ytDlpPath, request: request, log: log)
+                    let details = try loadDetails(candidates)
                     let checkedAt = Date()
                     let eligible = details.videos.filter { video in
                         let label = "「\(video.title)」[\(video.id)]"
@@ -159,7 +191,7 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
                     }
                     let failed = priorFailures + details.failed
                     let result = SubscriptionFetchResult(
-                        videos: sorted, failedDetails: failed, pendingDetails: pending, window: window
+                        videos: sorted, failedDetails: failed, pendingDetails: pending, window: window, source: source
                     )
                     log("确认 \(sorted.count) 条视频，\(failed.count) 条详情待重试，\(pending.count) 条待检查")
                     if !request.isCancelled { promise(.success(result)) }
@@ -399,7 +431,7 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
         private let cancellationSignal = DispatchSemaphore(value: 0)
         private var cancelled = false
         private var process: Process?
-        private var networkTask: URLSessionDataTask?
+        private var networkTasks: Set<URLSessionDataTask> = []
 
         var isCancelled: Bool {
             lock.withLock { cancelled }
@@ -409,7 +441,7 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
             lock.withLock {
                 cancelled = true
                 if let process, process.isRunning { process.terminate() }
-                networkTask?.cancel()
+                for task in networkTasks { task.cancel() }
             }
             cancellationSignal.signal()
         }
@@ -434,10 +466,10 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
             }
             try lock.withLock {
                 if cancelled { throw CancellationError() }
-                networkTask = task
+                networkTasks.insert(task)
                 task.resume()
             }
-            defer { lock.withLock { networkTask = nil } }
+            defer { _ = lock.withLock { networkTasks.remove(task) } }
 
             let wait = finished.wait(timeout: .now() + 15)
             if isCancelled { throw CancellationError() }

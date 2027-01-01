@@ -91,7 +91,7 @@ struct YouTubeAPISettingsView: View {
             } header: {
                 Text("YouTube Data API")
             } footer: {
-                Text("密钥保存在 macOS 钥匙串，用于批量查询公开视频详情。留空时使用 yt-dlp。")
+                Text("Chrome Cookie 模式使用此密钥批量查询公开视频详情。留空时使用 yt-dlp。密钥保存在 macOS 钥匙串。")
             }
         }
         .formStyle(.grouped)

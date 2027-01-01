@@ -13,11 +13,14 @@ final class SubscriptionsModel: ObservableObject {
         didSet {
             guard oldValue != hours else { return }
             UserDefaults.standard.set(hours, forKey: "subscription_window_hours")
-            if !isLoading {
-                result = nil
-                errorMessage = nil
-                lastUpdated = nil
-            }
+            if !isLoading { resetResults() }
+        }
+    }
+    @Published var source: SubscriptionSource {
+        didSet {
+            guard oldValue != source else { return }
+            UserDefaults.standard.set(source.rawValue, forKey: "subscription_source")
+            resetResults()
         }
     }
     @Published private(set) var result: SubscriptionFetchResult?
@@ -32,11 +35,14 @@ final class SubscriptionsModel: ObservableObject {
     private var scheduleSubscription: AnyCancellable?
     private var retryDownloadFormat: DownloadFormat?
     private var retryScheduledAt: Date?
+    private var isAuthorizingOAuth = false
 
     init(downloads: DownloadQueue) {
         self.downloads = downloads
         let saved = UserDefaults.standard.integer(forKey: "subscription_window_hours")
         hours = [12, 24, 36, 48].contains(saved) ? saved : 36
+        source = UserDefaults.standard.string(forKey: "subscription_source")
+            .flatMap(SubscriptionSource.init(rawValue:)) ?? .chrome
     }
 
     var videos: [VideoItem] { result?.videos ?? [] }
@@ -55,6 +61,27 @@ final class SubscriptionsModel: ObservableObject {
     func refresh() { fetch() }
     func downloadRecent() { fetch(downloadFormat: downloads.subscriptionFormat) }
 
+    func oauthConfigurationChanged() {
+        if source == .googleOAuth, !isLoading { resetResults() }
+    }
+
+    func beginOAuthAuthorization() -> Bool {
+        guard !isLoading, !isAuthorizingOAuth else { return false }
+        isAuthorizingOAuth = true
+        return true
+    }
+
+    func endOAuthAuthorization() {
+        isAuthorizingOAuth = false
+        runScheduledDownload()
+    }
+
+    private func resetResults() {
+        if result != nil { result = nil }
+        if errorMessage != nil { errorMessage = nil }
+        if lastUpdated != nil { lastUpdated = nil }
+    }
+
     func retryDetails() {
         guard let result, !result.failedDetails.isEmpty else { return }
         fetch(downloadFormat: retryDownloadFormat, scheduledAt: retryScheduledAt, retrying: result)
@@ -66,7 +93,7 @@ final class SubscriptionsModel: ObservableObject {
     }
 
     private func runScheduledDownload() {
-        guard let scheduledAt = scheduler.takePendingRun() else { return }
+        guard !isAuthorizingOAuth, let scheduledAt = scheduler.takePendingRun() else { return }
         fetch(downloadFormat: downloads.subscriptionFormat, scheduledAt: scheduledAt)
     }
 
@@ -76,6 +103,7 @@ final class SubscriptionsModel: ObservableObject {
         retrying previous: SubscriptionFetchResult? = nil,
         continuePending: Bool = false
     ) {
+        guard !isAuthorizingOAuth else { return }
         fetchSubscription?.cancel()
         isLoading = true
         isAutoDownloading = downloadFormat != nil
@@ -90,7 +118,7 @@ final class SubscriptionsModel: ObservableObject {
         let request = if let previous {
             continuePending ? fetcher.continueChecking(previous) : fetcher.retryDetails(previous)
         } else {
-            fetcher.fetchVideos(hours: hours, referenceTime: scheduledAt ?? Date())
+            fetcher.fetchVideos(hours: hours, referenceTime: scheduledAt ?? Date(), source: source)
         }
         fetchSubscription = request
             .receive(on: DispatchQueue.main)
@@ -130,6 +158,7 @@ struct SubscriptionsView: View {
     @Binding var selection: String?
     var openLog: () -> Void
     private let horizontalInset: CGFloat = 18
+    @State private var showingOAuthSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -165,6 +194,9 @@ struct SubscriptionsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .sheet(isPresented: $showingOAuthSettings) {
+            YouTubeOAuthSettingsView(model: model)
+        }
     }
 
     @ViewBuilder
@@ -272,21 +304,34 @@ struct SubscriptionsView: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
+        VStack(alignment: .leading, spacing: 9) {
+            refreshControls
+            HStack(spacing: 10) {
+                Text("订阅来源").foregroundStyle(.secondary)
+                Picker("订阅来源", selection: $model.source) {
+                    Text("Chrome Cookie").tag(SubscriptionSource.chrome)
+                    Text("Google OAuth").tag(SubscriptionSource.googleOAuth)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(model.isLoading)
+                Button("授权设置", systemImage: "person.crop.circle.badge.checkmark") {
+                    showingOAuthSettings = true
+                }
+                .disabled(model.source != .googleOAuth || model.isLoading)
+            }
+        }
+    }
+
+    private var refreshControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 rangePicker
-                downloadControls
                 Spacer(minLength: 0)
                 fetchLogButton.fixedSize()
             }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    rangePicker
-                    Spacer(minLength: 0)
-                    fetchLogButton.fixedSize()
-                }
-                downloadControls
-            }
+            downloadControls
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

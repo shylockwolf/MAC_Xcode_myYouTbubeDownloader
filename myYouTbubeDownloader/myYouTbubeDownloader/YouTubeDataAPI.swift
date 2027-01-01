@@ -1,11 +1,20 @@
 import Foundation
 
 nonisolated struct YouTubeDataAPI {
-    private let apiKey: String
+    enum Credential: Sendable {
+        case apiKey(String)
+        case oauth(String)
+    }
+
+    private let credential: Credential
     private static let maxIDs = 50
 
     init(apiKey: String) {
-        self.apiKey = apiKey
+        credential = .apiKey(apiKey)
+    }
+
+    init(accessToken: String) {
+        credential = .oauth(accessToken)
     }
 
     static func makeSession() -> URLSession {
@@ -31,7 +40,7 @@ nonisolated struct YouTubeDataAPI {
             throw APIError.network
         }
         guard let httpResponse = response as? HTTPURLResponse else { throw APIError.invalidResponse }
-        _ = try Self.decodeResponse(data, response: httpResponse)
+        let _: Response = try Self.decodeResponse(data, response: httpResponse)
     }
 
     func enrich(
@@ -46,7 +55,7 @@ nonisolated struct YouTubeDataAPI {
             do {
                 let request = try makeRequest(ids: batch.map(\.id))
                 let (data, response) = try send(request)
-                let result = try Self.decodeResponse(data, response: response)
+                let result: Response = try Self.decodeResponse(data, response: response)
                 var items: [String: Detail] = [:]
                 for item in result.items { items[item.id] = item }
                 confirmed.append(contentsOf: batch.compactMap { video in
@@ -55,6 +64,7 @@ nonisolated struct YouTubeDataAPI {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                if case .oauth = credential { throw error }
                 let reason = (error as? APIError ?? .network).localizedDescription
                 log("YouTube Data API 查询失败（\(reason)），剩余详情交给 yt-dlp")
                 break
@@ -62,30 +72,42 @@ nonisolated struct YouTubeDataAPI {
         }
         let confirmedIDs = Set(confirmed.map(\.id))
         let remaining = videos.filter { !confirmedIDs.contains($0.id) }
-        log("YouTube Data API 已补充 \(confirmed.count) 条，\(remaining.count) 条交给 yt-dlp")
+        switch credential {
+        case .apiKey:
+            log("YouTube Data API 已补充 \(confirmed.count) 条，\(remaining.count) 条交给 yt-dlp")
+        case .oauth:
+            log("YouTube Data API 已补充 \(confirmed.count) 条，\(remaining.count) 条详情待确认")
+        }
         return (confirmed, remaining)
     }
 
     private func makeRequest(ids: [String]) throws -> URLRequest {
-        var url = URLComponents()
-        url.scheme = "https"
-        url.host = "youtube.googleapis.com"
-        url.path = "/youtube/v3/videos"
-        url.queryItems = [
+        try Self.makeRequest(resource: "videos", query: [
             URLQueryItem(name: "id", value: ids.joined(separator: ",")),
             URLQueryItem(name: "part", value: "snippet,contentDetails,liveStreamingDetails,status"),
             URLQueryItem(
                 name: "fields",
                 value: "items(id,snippet(publishedAt,channelTitle,liveBroadcastContent,thumbnails),contentDetails(duration),liveStreamingDetails(actualStartTime,actualEndTime,scheduledStartTime),status(privacyStatus))"
             )
-        ]
+        ], credential: credential)
+    }
+
+    static func makeRequest(resource: String, query: [URLQueryItem], credential: Credential) throws -> URLRequest {
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "youtube.googleapis.com"
+        url.path = "/youtube/v3/\(resource)"
+        url.queryItems = query
         guard let address = url.url else { throw APIError.invalidRequest }
         var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
+        switch credential {
+        case .apiKey(let key): request.setValue(key, forHTTPHeaderField: "X-Goog-Api-Key")
+        case .oauth(let token): request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         return request
     }
 
-    private static func decodeResponse(_ data: Data, response: HTTPURLResponse) throws -> Response {
+    static func decodeResponse<Result: Decodable>(_ data: Data, response: HTTPURLResponse) throws -> Result {
         let decoder = JSONDecoder()
         guard (200..<300).contains(response.statusCode) else {
             let error = try? decoder.decode(ErrorResponse.self, from: data)
@@ -94,7 +116,7 @@ nonisolated struct YouTubeDataAPI {
             let explanation = reasons.lazy.compactMap { $0.reason.flatMap(errorExplanation) }.first
             throw APIError.http(response.statusCode, explanation)
         }
-        guard let result = try? decoder.decode(Response.self, from: data) else {
+        guard let result = try? decoder.decode(Result.self, from: data) else {
             throw APIError.invalidResponse
         }
         return result
@@ -115,6 +137,8 @@ nonisolated struct YouTubeDataAPI {
             "YouTube Data API 配额已用完"
         case "RATE_LIMIT_EXCEEDED", "rateLimitExceeded", "userRateLimitExceeded":
             "YouTube Data API 请求过于频繁"
+        case "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientPermissions":
+            "授权缺少 YouTube 只读权限，请在 OAuth 设置中重新连接"
         case "invalidParameter", "invalidValue", "invalidFilters", "invalidPart", "unexpectedPart",
              "missingRequiredParameter", "incompatibleParameters", "unknownPart":
             "Google 拒绝了视频查询参数（\(reason)）"
@@ -224,7 +248,7 @@ nonisolated struct YouTubeDataAPI {
         return hasAmount ? Int(exactly: seconds) : nil
     }
 
-    private enum APIError: LocalizedError {
+    enum APIError: LocalizedError {
         case invalidRequest
         case invalidResponse
         case network

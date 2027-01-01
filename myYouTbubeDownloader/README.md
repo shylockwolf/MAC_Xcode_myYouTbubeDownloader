@@ -6,7 +6,7 @@
 
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-3.3.2-blue.svg)
+![Version](https://img.shields.io/badge/version-3.3.3-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features
@@ -29,7 +29,7 @@ A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Past
   brew install yt-dlp ffmpeg
   ```
 
-- Google Chrome signed in to YouTube for YouTube subscriptions and downloads. Chrome must also be signed in to Tencent Yuanbao for WeChat Channels downloads. Douyin downloads work without a Chrome session, but signing in to Douyin in Chrome lowers the chance of a rate-limit challenge.
+- Google Chrome signed in to YouTube for downloads and for the Chrome Cookie subscription mode. For Google OAuth subscriptions, use a Google Cloud desktop OAuth client with YouTube Data API v3 enabled. Chrome must also be signed in to Tencent Yuanbao for WeChat Channels downloads. Douyin downloads work without a Chrome session, but signing in to Douyin in Chrome lowers the chance of a rate-limit challenge.
 - Xcode to build from source. Open `myYouTbubeDownloader.xcodeproj` and press **⌘R**.
 
 The app looks for `yt-dlp` in Homebrew locations, system locations, installed Python framework versions, and the shell's PATH.
@@ -52,9 +52,14 @@ Files are saved to `Downloads`. Abandoning a task clears its temporary download 
 3. Click **获取日志** (Fetch Log) beside the time selector to view or copy the details. This button is available with the inspector collapsed.
 4. Use **继续检查** (Continue Checking) for pending items or **重试失败项** (Retry Failed Items) for details that could not be confirmed. Both keep the original time window.
 
-The app reads the lightweight subscription feed first. It uses approximate dates to screen out clearly older candidates with a three-day buffer, then checks up to **75 video details per pass**. The final filter uses detail metadata and includes both ends of the elapsed-time window. A date without a time counts only when its entire UTC day falls inside the window. Future premieres are excluded. Pending items stay visible for continuation.
+**订阅来源** (Subscription Source) is saved and applies to manual refresh, one-click downloads, and scheduled subscription checks.
 
-For faster public video lookups, open **Settings** (**⌘,**) or **YouTube Data API 设置** in the subscription toolbar menu and save your YouTube Data API v3 key. The Mac stores it in Keychain. Use **验证密钥** to make a test request with the saved key and check the result before refreshing subscriptions. The app queries up to 50 public video IDs per API request and uses yt-dlp for missing metadata, unavailable videos, or API failures. The fetch log reports recognized API errors without revealing the key. The subscription feed still uses your existing Chrome session.
+- **Chrome Cookie** is the default. It uses yt-dlp and your Chrome session to read the YouTube Subscriptions page. You can save a YouTube Data API v3 key in **Settings** (**⌘,**) to speed up public video lookups. **验证密钥** (Verify Key) checks the saved key. The app uses yt-dlp when details are missing or the API request fails.
+- **Google OAuth** gets your subscribed channels through the YouTube Data API and checks each channel's uploads playlist for recent public videos. Open **授权设置** (Authorization Settings), create a Desktop app OAuth client in Google Cloud, and enable YouTube Data API v3 in the same project. Download and import the client JSON, then click **连接 YouTube** (Connect YouTube) and grant read-only access in your browser. The app saves the client and refresh token in macOS Keychain for scheduled runs. Actual media downloads use yt-dlp. [Google desktop OAuth guide](https://developers.google.com/identity/protocols/oauth2/native-app)
+
+The two sources can return different videos for the same time window. A creator can publish a public video on their channel and choose to omit it from the Subscriptions feed. YouTube also notes that older uploads from channels that post often can drop out of the feed. Use **Google OAuth** when you want to check subscribed channels for recent public uploads. [YouTube upload settings](https://support.google.com/youtube/answer/7457584) · [Subscriptions feed behavior](https://support.google.com/youtube/answer/7280745)
+
+Both sources screen out clearly older candidates with a three-day buffer and check up to **75 video details per pass**. They use the same final time filter, which includes both ends of the elapsed-time window. A date without a time counts only when its entire UTC day falls inside the window. Future premieres are excluded. Pending items stay visible for continuation.
 
 ### Scheduled downloads
 
@@ -71,6 +76,8 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 | `SubscriptionsView.swift` | Subscription, fetch log, and scheduled download interfaces |
 | `SubscriptionFetcher.swift` | Lightweight feed scan, bounded detail checks, continuation, and retry |
 | `YouTubeDataAPI.swift` and `YouTubeAPISettings.swift` | Batched public metadata lookups and Keychain settings |
+| `YouTubeOAuth.swift` and `YouTubeOAuthCallback.swift` | Desktop authorization, local callback, and Keychain storage |
+| `YouTubeOAuthSubscriptions.swift` | Subscribed-channel discovery and recent public uploads |
 | `SubscriptionSchedule.swift` | Daily scheduling, wake catch-up, and run status |
 | `VideoPublication.swift` | Timestamp parsing and time-window decisions |
 | `XiaohongshuLink.swift` | Xiaohongshu note and short-link recognition |
@@ -86,7 +93,11 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 
 ## 📝 Version History
 
-### v3.3.2 (Current)
+### v3.3.3 (Current)
+
+- Added a subscription source selector for Chrome Cookie and Google OAuth. OAuth uses the YouTube Data API for the selected account's subscribed channels and recent public uploads.
+
+### v3.3.2
 
 - When YouTube subscription fetching reports invalid account cookies and fails or returns no entries, the app waits 5 seconds before reading the Chrome cookies again. It waits another 20 seconds before the final retry. If the session still cannot be confirmed, the app prompts the user to refresh YouTube's Subscriptions page in Chrome.
 
@@ -369,7 +380,9 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 ## ⚠️ Troubleshooting
 
 - **A download fails.** Select the item in **下载** and open **检查器** to read **下载日志** (Download Log). If saving fails and staging files remain, the log identifies their location.
-- **YouTube asks you to sign in.** Check that Chrome is signed in to YouTube and that yt-dlp can read its cookies. If the log reports a locked cookie store, quit Chrome and try again.
+- **The Chrome Cookie source or a YouTube download asks you to sign in.** Open YouTube in Chrome and check the sign-in status. If the log reports a locked cookie store, quit Chrome and try again.
+- **Google denies access during OAuth sign-in.** For an External project in Testing, add the Google account under **Google Auth Platform → Audience → Test users**, then reconnect. Testing authorizations expire after seven days. [Google audience settings](https://support.google.com/cloud/answer/15549945)
+- **OAuth connects, but Refresh reports that YouTube Data API v3 is disabled.** In the Google Cloud project that owns the desktop OAuth client, enable the API and refresh the subscription list again. [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com)
 - **Subscription results are incomplete.** Open **获取日志** to see publication metadata, filter decisions, and yt-dlp diagnostics. Use **继续检查** for pending entries and **重试失败项** for failed detail lookups.
 - **A YouTube format is unavailable.** Check the yt-dlp error and verify that yt-dlp and ffmpeg are installed. The app uses the `tv` player-script variant for media downloads and requests subscription metadata even when no download formats are available.
 - **A Weibo download fails.** The app first requests the video anonymously and then retries with the Chrome session, so the log shows a fallback attempt when the public request is rejected.
