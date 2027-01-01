@@ -4,6 +4,8 @@
 
 # MyYouTubeDownloader
 
+English · [简体中文](README.zh-CN.md)
+
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
 ![Version](https://img.shields.io/badge/version-3.3.3-blue.svg)
@@ -15,7 +17,7 @@ A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Past
 - **Batch queue** accepts one link per line and runs up to three downloads at once. Select multiple items to start, abandon, or remove them together. Completed items are available for the current session.
 - **Video and MP3** output supports thumbnail embedding for MP3 when a thumbnail is available. Weibo short links can be expanded automatically, and Bilibili links are retried over a direct connection when the server rejects the request.
 - **Share text**: paste the whole share message instead of the raw link. Xiaohongshu notes, WeChat Channels posts, Douyin videos (including `v.douyin.com` short links), and Bilibili videos (including `b23.tv` short links) are recognized automatically. When the message spans several lines and one of them holds a link, the remaining lines are treated as description text rather than separate tasks.
-- **Subscription browsing** supports 12-, 24-, 36-, and 48-hour windows, per-video queueing, and one-click download of confirmed results.
+- **Subscription browsing** supports Chrome Cookie and Google OAuth, 12-, 24-, 36-, and 48-hour windows, per-video queueing, and one-click download of confirmed results.
 - **Scheduled downloads** can run daily while the app is running, including with its window closed. A missed run can catch up later the same day, using the original scheduled time as the filter reference.
 - **File protection** keeps existing files on name collisions and adds a numeric suffix to the new file. Exact publication times can produce an elapsed-hours filename prefix such as `3H_`.
 - **Fetch diagnostics** show the time window, each checked video's publication-time source and filter result, and yt-dlp messages in a copyable viewer.
@@ -48,22 +50,41 @@ Files are saved to `Downloads`. Abandoning a task clears its temporary download 
 ### YouTube subscriptions
 
 1. Open **YouTube 订阅**, choose a time range, then select **MP3** or **MP4** at the top of the page. The format applies to both individual additions and one-click downloads.
-2. Click **刷新** (Refresh) to browse results. Use the row's add button to queue a video, or choose **一键下载** (One-Click Download) next to the format selector to fetch and download confirmed results.
+2. Click **刷新** (Refresh) to browse results. Use the row's add button to queue a video. **一键下载** (One-Click Download) fetches and filters subscriptions, queues the confirmed videos, and starts downloads automatically as slots become available.
 3. Click **获取日志** (Fetch Log) beside the time selector to view or copy the details. This button is available with the inspector collapsed.
 4. Use **继续检查** (Continue Checking) for pending items or **重试失败项** (Retry Failed Items) for details that could not be confirmed. Both keep the original time window.
 
 **订阅来源** (Subscription Source) is saved and applies to manual refresh, one-click downloads, and scheduled subscription checks.
 
-- **Chrome Cookie** is the default. It uses yt-dlp and your Chrome session to read the YouTube Subscriptions page. You can save a YouTube Data API v3 key in **Settings** (**⌘,**) to speed up public video lookups. **验证密钥** (Verify Key) checks the saved key. The app uses yt-dlp when details are missing or the API request fails.
-- **Google OAuth** gets your subscribed channels through the YouTube Data API and checks each channel's uploads playlist for recent public videos. Open **授权设置** (Authorization Settings), create a Desktop app OAuth client in Google Cloud, and enable YouTube Data API v3 in the same project. Download and import the client JSON, then click **连接 YouTube** (Connect YouTube) and grant read-only access in your browser. The app saves the client and refresh token in macOS Keychain for scheduled runs. Actual media downloads use yt-dlp. [Google desktop OAuth guide](https://developers.google.com/identity/protocols/oauth2/native-app)
+- **Chrome Cookie** is the default. It uses yt-dlp and your Chrome session to read the YouTube Subscriptions page. Save an optional YouTube Data API v3 key under **更多操作 → YouTube Data API 设置** (More Actions → YouTube Data API Settings), or open the same settings with **⌘,**. **验证密钥** (Verify Key) checks the saved key. The app uses yt-dlp for missing details and when the API request fails.
+- **Google OAuth** gets your subscribed channels through the YouTube Data API and checks each channel's uploads playlist for recent public videos. Select this source and open **授权设置** (Authorization Settings). Create a Desktop app OAuth client in Google Cloud and enable YouTube Data API v3 in the same project. Import the downloaded client JSON, click **连接 YouTube** (Connect YouTube), and grant read-only access in your browser. Actual media downloads use yt-dlp. [Google desktop OAuth guide](https://developers.google.com/identity/protocols/oauth2/native-app)
+
+In OAuth mode, a failed API request is reported as a fetch error. When the API responds successfully and some videos have missing or unusable details, those videos appear under **重试失败项** (Retry Failed Items).
+
+Successfully changing the OAuth client or authorization clears the current subscription results. **清除本机授权** (Clear Local Authorization) removes the refresh token from macOS Keychain and keeps the imported client. You can then connect again from the same settings.
 
 The two sources can return different videos for the same time window. A creator can publish a public video on their channel and choose to omit it from the Subscriptions feed. YouTube also notes that older uploads from channels that post often can drop out of the feed. Use **Google OAuth** when you want to check subscribed channels for recent public uploads. [YouTube upload settings](https://support.google.com/youtube/answer/7457584) · [Subscriptions feed behavior](https://support.google.com/youtube/answer/7280745)
 
 Both sources screen out clearly older candidates with a three-day buffer and check up to **75 video details per pass**. They use the same final time filter, which includes both ends of the elapsed-time window. A date without a time counts only when its entire UTC day falls inside the window. Future premieres are excluded. Pending items stay visible for continuation.
 
+<details>
+<summary>OAuth callback and scan diagnostics</summary>
+
+During sign-in, the app temporarily listens on `127.0.0.1` at a port chosen by macOS, with the path `/oauth2/callback`. The callback wait lasts up to 180 seconds, with a five-second limit per incoming connection.
+
+OAuth checks up to six channel upload lists in parallel. The fetch log reports progress every ten lists and at completion. The number of subscribed channels and playlist pages affects how long a refresh takes.
+
+</details>
+
 ### Scheduled downloads
 
-The **定时下载** (Scheduled Downloads) section above the queue in **下载** (Downloads) starts collapsed. Its header shows the next scheduled time or whether scheduling is off. Expand it to enable scheduling, choose the daily time, shared subscription range, and output format, or check the last run. Moving the schedule later in the same day can schedule another run that day. Scheduled runs queue the videos confirmed in that pass and surface any items still pending or needing a retry.
+The **定时下载** (Scheduled Downloads) section above the queue in **下载** (Downloads) starts collapsed. Its header shows the next scheduled time or whether scheduling is off. Expand it to enable scheduling, choose the daily time, shared subscription range, and output format, or check the last run. Moving the schedule later in the same day can schedule another run that day. Scheduled runs automatically start downloads for confirmed videos as slots become available. Pending videos and failed detail lookups remain available in the subscription view.
+
+## Privacy and local storage
+
+- **Google credentials** are stored in macOS Keychain. This includes the optional YouTube Data API key, the imported OAuth client configuration, and the OAuth refresh token used for scheduled runs.
+- **Chrome sessions** are read by yt-dlp when the app passes `--cookies-from-browser chrome`. Video and audio downloads use the app's yt-dlp options and ignore external yt-dlp configuration. For native Yuanbao and Douyin lookups, the app temporarily copies the Chrome Cookie database and any available companion files, then attempts to remove the copy after reading it. Douyin's web view uses a separate persistent WebKit data store.
+- **Download staging** uses a hidden `.myYouTubeDownloader-<UUID>` folder inside the destination directory. Unmoved files can remain there if saving fails. Subscription subprocess output and diagnostics use a separate system temporary directory that the app attempts to remove when the process wrapper exits.
 
 ## 🏗️ Project structure
 
@@ -77,6 +98,7 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 | `SubscriptionFetcher.swift` | Lightweight feed scan, bounded detail checks, continuation, and retry |
 | `YouTubeDataAPI.swift` and `YouTubeAPISettings.swift` | Batched public metadata lookups and Keychain settings |
 | `YouTubeOAuth.swift` and `YouTubeOAuthCallback.swift` | Desktop authorization, local callback, and Keychain storage |
+| `YouTubeOAuthSettingsView.swift` | OAuth client import and authorization controls |
 | `YouTubeOAuthSubscriptions.swift` | Subscribed-channel discovery and recent public uploads |
 | `SubscriptionSchedule.swift` | Daily scheduling, wake catch-up, and run status |
 | `VideoPublication.swift` | Timestamp parsing and time-window decisions |
@@ -104,7 +126,6 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 ### v3.3.1
 
 - **Rotated-cookie detection**: when YouTube rotates the Chrome account cookies during a subscription fetch, yt-dlp still exits with status 0 and an empty list. The app now reads yt-dlp's cookie warning, re-reads the Chrome cookies and retries once, then reports an actionable error instead of treating the failure as "no new videos".
-- **Version Bump**: All version references updated to 3.3.1.
 
 ### v3.3.0
 
@@ -121,13 +142,12 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 ### v3.2.1
 
 - **Signed URL refresh actually runs**: a signed address expires, so a failed download is retried once with a freshly resolved address. The retry is now gated on whether any media file was actually produced, because the metadata file written before the download used to make the staging directory look non-empty and blocked the retry.
-- **Session kept in memory only**: the Douyin web view uses a non-persistent data store, so the imported Chrome session is never written to the app's on-disk web storage.
+- **Douyin session storage**: this release used a non-persistent WebKit data store.
 - **Stable queue identity**: the Douyin deduplication key now checks the host and the `/video/<id>` path, so a numeric URL on another site is no longer treated as the same task.
 - **Cancelling during resolution**: abandoning a task while its link is being resolved now keeps the abandoned state and cleans up its staging directory, and the Douyin polling loop stops immediately instead of waiting out its timeout.
 - **Collision-free retries**: re-running a batch that partly succeeded reuses files already saved instead of writing `Part 1 (2).mp4`.
 - **Byte-based file names**: titles are truncated by UTF-8 bytes rather than character count, so emoji-heavy titles no longer exceed the file-system limit.
 - **Clearer keychain error**: an unauthorized Chrome keychain read now points at the keychain prompt instead of suggesting Full Disk Access, which was not the cause.
-- **Version Bump**: All version references updated to 3.2.1.
 
 ### v3.2.0
 
@@ -139,10 +159,9 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 - **Signed URL refresh**: a signed address expires, so a failed download is retried once with a freshly resolved address.
 - **WeChat Channels support**: WeChat Channels share links (`weixin.qq.com/sph/...`) can now be downloaded like any other source. The share text can be pasted directly and the link is extracted from it.
 - **Two-hop resolution**: a Channels link is first translated by the Yuanbao API into a playable address carrying a temporary credential, then that address is exchanged with the Channels feed API for a signed CDN media URL. Both hops run inside the app, so no extra tooling is needed.
-- **Native Chrome cookie access**: the Yuanbao session is read straight from Chrome. The app derives the AES key from the `Chrome Safe Storage` keychain entry with PBKDF2, decrypts the cookie database, and sends the three required cookies. Nothing is written to disk and no Python dependency is introduced.
+- **Native Chrome cookie access**: the app reads the Yuanbao session from a temporary copy of Chrome's Cookie database and sends the required cookies to Yuanbao.
 - **Actionable session errors**: the Yuanbao API rejects anonymous requests and reports an expired token as HTTP 401. The app now reads that error body instead of only checking the status code, so an invalid login state is reported as "腾讯元宝登录状态已失效" rather than a generic failure, and the HTTP status is included in any other error.
 - **Signed URL handling**: the CDN rejects requests without the matching `User-Agent` and `Referer`, so both are sent with the download. The signed address is fetched immediately after it is issued, and the title is used for the output name so the long signature never leaks into the file name.
-- **Version Bump**: All version references updated to 3.2.0.
 
 ### v3.1.0
 
@@ -150,7 +169,6 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 - **Bilibili share text and short links**: `bilibili.com/video/BV...`, `av` numbers, and `b23.tv` short links are extracted from pasted share text, and the queue key keeps the `p=` part so a selected sub-part is downloaded separately.
 - **Per-site request strategy**: Xiaohongshu and Weibo are requested anonymously first and fall back to the Chrome session only when the public request fails, while Bilibili retries over a direct connection without cookies after the first failure. Each fallback is written to the download log.
 - **Queue deduplication**: Xiaohongshu and Bilibili links now use a stable site-and-ID key, so the same note or video is not queued twice.
-- **Version Bump**: All version references updated to 3.1.0.
 
 ### v3.0.1
 
@@ -158,7 +176,6 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 - **Bilibili HTTP 412 recovery**: when Bilibili answers with `HTTP Error 412`, the app retries the download without cookies over a direct connection (`--proxy ""`), which avoids the blocked request path.
 - **Weibo redirect parsing**: the `passport.weibo.com` redirect target is now read as a proper query parameter and accepted only when it points at an HTTP(S) Weibo address, so the download no longer receives the visitor page.
 - **Reliable error output**: the process wrapper waits briefly for the final stderr lines before closing the pipe, so the last yt-dlp error is no longer dropped from the download log.
-- **Version Bump**: All version references updated to 3.0.1.
 
 ### v3.0.0
 
@@ -178,7 +195,6 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
   - Added `--extractor-args "youtube:player_js_variant=tv"` to the download command.
   - The `main` player script breaks the bundled `yt-dlp-ejs` 0.8.0 solver (`a.addOnDisposeCallback is not a function`). Under the SABR-only streaming experiment that leaves every format without a URL, and yt-dlp aborts with `Requested format is not available`.
   - Both Deno and Node runtimes fail identically, and `yt-dlp-ejs` 0.8.0 is already the latest release, so the player script itself has to be switched. The `tv` variant parses correctly and returns the full format list (up to 1080p).
-- **Version Bump**: All version references updated to 2.6.7.
 
 ### v2.6.6
 - **Subscription Timestamp Fix**:
@@ -190,10 +206,10 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
   - Removed the `epoch` fallback from publish-date resolution.
   - yt-dlp defines `epoch` as `int(time.time())` (the extraction moment), not the publish time — even for decade-old videos it equals "now".
   - Keeping it made every timestamp-less video look like it was published just now, letting stale videos slip through the time-range filter.
-- **Version Bump**: All version references updated to 2.6.6.
 
 ### v2.6.5
-- **Version Bump**: All version references updated to 2.6.5.
+
+- Version-only release.
 
 ### v2.6.4
 - **Subscription Fetch Fix**:
@@ -381,8 +397,12 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 
 - **A download fails.** Select the item in **下载** and open **检查器** to read **下载日志** (Download Log). If saving fails and staging files remain, the log identifies their location.
 - **The Chrome Cookie source or a YouTube download asks you to sign in.** Open YouTube in Chrome and check the sign-in status. If the log reports a locked cookie store, quit Chrome and try again.
-- **Google denies access during OAuth sign-in.** For an External project in Testing, add the Google account under **Google Auth Platform → Audience → Test users**, then reconnect. Testing authorizations expire after seven days. [Google audience settings](https://support.google.com/cloud/answer/15549945)
+- **Chrome Cookie subscription fetching reports invalid account cookies.** When the fetch fails or returns an empty list with this warning, the app rereads Chrome cookies and retries twice at most. It waits five seconds before the first retry and another 20 seconds before the second. If both retries fail, refresh YouTube's Subscriptions page in Chrome, confirm you are signed in, and try again.
+- **Google denies access during OAuth sign-in.** For an External project in Testing, add your Google account under **Google Auth Platform → Audience → Test users**, then reconnect. [Google audience settings](https://support.google.com/cloud/answer/15549945)
+- **The saved OAuth authorization expired.** Open **授权设置** and choose **重新授权** (Reauthorize). For an External project in Testing, the grant and refresh token expire after seven days. [Google testing and token limits](https://support.google.com/cloud/answer/15549945)
+- **The app timed out waiting for Google authorization.** Start the connection again from **授权设置** and complete sign-in and consent in the browser within three minutes.
 - **OAuth connects, but Refresh reports that YouTube Data API v3 is disabled.** In the Google Cloud project that owns the desktop OAuth client, enable the API and refresh the subscription list again. [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com)
+- **YouTube Data API quota is exhausted.** Check the quota for the Google Cloud project behind the API key or OAuth client in use. YouTube Data API requests count toward that project's quota. Retry after the quota resets. [YouTube Data API quota costs](https://developers.google.com/youtube/v3/determine_quota_cost)
 - **Subscription results are incomplete.** Open **获取日志** to see publication metadata, filter decisions, and yt-dlp diagnostics. Use **继续检查** for pending entries and **重试失败项** for failed detail lookups.
 - **A YouTube format is unavailable.** Check the yt-dlp error and verify that yt-dlp and ffmpeg are installed. The app uses the `tv` player-script variant for media downloads and requests subscription metadata even when no download formats are available.
 - **A Weibo download fails.** The app first requests the video anonymously and then retries with the Chrome session, so the log shows a fallback attempt when the public request is rejected.

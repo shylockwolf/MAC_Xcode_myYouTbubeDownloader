@@ -406,7 +406,7 @@ private struct AddLinksSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("添加链接").font(.title2.weight(.semibold))
-            Text("每行粘贴一个链接。小红书和哔哩哔哩支持分享文案。").foregroundStyle(.secondary)
+            Text("每行粘贴一个链接。小红书、微信视频号、抖音和哔哩哔哩也支持粘贴分享文案。").foregroundStyle(.secondary)
             TextEditor(text: $links)
                 .font(.body.monospaced())
                 .focused($focused)
