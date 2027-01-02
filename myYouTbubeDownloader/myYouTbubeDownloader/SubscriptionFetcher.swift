@@ -213,13 +213,20 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
             "--extractor-args", "youtube:player_client=mweb",
             "--extractor-args", "youtubetab:approximate_date",
             "--dump-json", "--skip-download", "--flat-playlist",
-            "https://www.youtube.com/feed/subscriptions"
+            ChromeYouTubeRefresh.subscriptionsURL
         ]
-        let retryDelays = [0, 5, 20]
+        let retryDelays = [0] + YouTubeCookieRetry.delays
         var sawInvalidCookies = false
 
         for (attempt, delay) in retryDelays.enumerated() {
             if delay > 0 {
+                if attempt == 1 {
+                    log("YouTube 登录 Cookie 失效，尝试自动刷新 Chrome 的「订阅内容」")
+                    guard let message = ChromeYouTubeRefresh.shared.refresh(isCancelled: { request.isCancelled }) else {
+                        throw CancellationError()
+                    }
+                    log(message)
+                }
                 log("订阅请求的登录状态未能确认，\(delay) 秒后重新读取 Chrome Cookie（第 \(attempt)/\(retryDelays.count - 1) 次重试）")
                 try request.waitForRetry(seconds: delay)
             }
@@ -516,7 +523,7 @@ class YouTubeSubscriptionsFetcher: ObservableObject {
                     guard !line.isEmpty else { continue }
                     let entry = String(line.prefix(900))
                     lastDiagnostic = entry
-                    if line.localizedCaseInsensitiveContains("account cookies are no longer valid") {
+                    if YouTubeCookieRetry.reportsInvalidCookies(in: line) {
                         invalidAccountCookies = true
                     }
                     log("[yt-dlp] \(entry)")

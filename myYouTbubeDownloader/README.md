@@ -8,7 +8,7 @@ English · [简体中文](README.zh-CN.md)
 
 A native macOS download manager built with SwiftUI and powered by `yt-dlp`. Paste links to download video or extract MP3 audio, browse recent YouTube subscriptions, and schedule daily subscription downloads.
 
-![Version](https://img.shields.io/badge/version-3.3.3-blue.svg)
+![Version](https://img.shields.io/badge/version-3.3.5-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## ✨ Features
@@ -115,7 +115,15 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 
 ## 📝 Version History
 
-### v3.3.3 (Current)
+### v3.3.5 (Current)
+
+- When yt-dlp reports invalid YouTube account cookies and the app needs to retry, it automatically refreshes the Subscriptions page in an open regular Chrome window. The first refresh may prompt for macOS Automation permission.
+
+### v3.3.4
+
+- YouTube downloads retry when yt-dlp reports invalid account cookies, the process fails, and no media file has been produced. The app rereads Chrome cookies after waiting five seconds, then waits another 20 seconds before the final retry if needed.
+
+### v3.3.3
 
 - Added a subscription source selector for Chrome Cookie and Google OAuth. OAuth uses the YouTube Data API for the selected account's subscribed channels and recent public uploads.
 
@@ -397,7 +405,8 @@ The **定时下载** (Scheduled Downloads) section above the queue in **下载**
 
 - **A download fails.** Select the item in **下载** and open **检查器** to read **下载日志** (Download Log). If saving fails and staging files remain, the log identifies their location.
 - **The Chrome Cookie source or a YouTube download asks you to sign in.** Open YouTube in Chrome and check the sign-in status. If the log reports a locked cookie store, quit Chrome and try again.
-- **Chrome Cookie subscription fetching reports invalid account cookies.** When the fetch fails or returns an empty list with this warning, the app rereads Chrome cookies and retries twice at most. It waits five seconds before the first retry and another 20 seconds before the second. If both retries fail, refresh YouTube's Subscriptions page in Chrome, confirm you are signed in, and try again.
+- **YouTube account cookies are invalid.** This applies when a Chrome Cookie subscription fetch fails or returns an empty list, or a YouTube download fails before producing media. If a regular Chrome window is open, the app automatically reloads the YouTube Subscriptions tab or opens it. It then rereads the cookies after five seconds and, if needed, after another 20 seconds. If the warning persists, confirm in Chrome that you are signed in and can open the subscription feed or play the video.
+- **Chrome could not be refreshed automatically.** When macOS prompts, allow the app to control Google Chrome. You can also manage this in **System Settings → Privacy & Security → Automation**. The app still rereads Chrome cookies on retry if Chrome is closed or access is denied.
 - **Google denies access during OAuth sign-in.** For an External project in Testing, add your Google account under **Google Auth Platform → Audience → Test users**, then reconnect. [Google audience settings](https://support.google.com/cloud/answer/15549945)
 - **The saved OAuth authorization expired.** Open **授权设置** and choose **重新授权** (Reauthorize). For an External project in Testing, the grant and refresh token expire after seven days. [Google testing and token limits](https://support.google.com/cloud/answer/15549945)
 - **The app timed out waiting for Google authorization.** Start the connection again from **授权设置** and complete sign-in and consent in the browser within three minutes.

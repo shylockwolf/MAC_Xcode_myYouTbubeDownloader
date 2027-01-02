@@ -312,7 +312,7 @@ final class DownloadQueue: ObservableObject {
                 }
             }
 
-            func download(useBrowserCookies: Bool, directConnection: Bool = false) async throws -> (status: Int32, http412: Bool) {
+            func download(useBrowserCookies: Bool, directConnection: Bool = false) async throws -> DownloadProcessResult {
                 try await runProcess(path: path, directory: files.directory, arguments: files.arguments(
                     url: url, format: job.key.format, singleVideo: job.singleVideo,
                     // 签名直链不依赖登录态，带上浏览器 Cookie 反而会多一次钥匙串访问。
@@ -372,6 +372,21 @@ final class DownloadQueue: ObservableObject {
                         source = retry
                         attempt = try await download(useBrowserCookies: false)
                     }
+                } else if attempt.invalidYouTubeCookies {
+                    let delays = YouTubeCookieRetry.delays
+                    for (index, delay) in delays.enumerated() {
+                        guard attempt.status != 0, attempt.invalidYouTubeCookies, !files.hasMediaOutput else { break }
+                        try Task.checkCancellation()
+                        if index == 0 {
+                            appendLog("YouTube 登录 Cookie 失效，尝试自动刷新 Chrome 的「订阅内容」", to: id)
+                            let message = await ChromeYouTubeRefresh.shared.refresh()
+                            try Task.checkCancellation()
+                            appendLog(message, to: id)
+                        }
+                        appendLog("YouTube 登录 Cookie 失效，\(delay) 秒后重新读取 Chrome Cookie（第 \(index + 1)/\(delays.count) 次重试）", to: id)
+                        try await Task.sleep(for: .seconds(delay))
+                        attempt = try await download(useBrowserCookies: true)
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
@@ -384,6 +399,9 @@ final class DownloadQueue: ObservableObject {
                     $0.transfer = ""
                 }
             } else {
+                if status != 0, attempt.invalidYouTubeCookies {
+                    appendLog("请在 Chrome 打开此 YouTube 视频，确认已登录且可以播放后，再重试下载", to: id)
+                }
                 if status != 0 { appendLog("下载退出状态 \(status)", to: id) }
                 update(id) { $0.status = .failed }
             }
@@ -429,7 +447,7 @@ final class DownloadQueue: ObservableObject {
 
     private func runProcess(
         path: String, directory: URL, arguments: [String], id: UUID
-    ) async throws -> (status: Int32, http412: Bool) {
+    ) async throws -> DownloadProcessResult {
         try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { continuation in
             let process = Process()
@@ -470,7 +488,11 @@ final class DownloadQueue: ObservableObject {
                 DispatchQueue.main.async {
                     handle.readabilityHandler = nil
                     self.receive(output.consume(Data(), atEOF: true), for: id)
-                    continuation.resume(returning: (process.terminationStatus, output.receivedHTTP412))
+                    continuation.resume(returning: DownloadProcessResult(
+                        status: process.terminationStatus,
+                        http412: output.receivedHTTP412,
+                        invalidYouTubeCookies: process.terminationReason == .exit && output.receivedInvalidYouTubeCookies
+                    ))
                 }
             }
             do {
@@ -604,12 +626,20 @@ nonisolated enum DownloadProcessMessage {
     }
 }
 
+private nonisolated struct DownloadProcessResult {
+    let status: Int32
+    let http412: Bool
+    let invalidYouTubeCookies: Bool
+}
+
 private nonisolated final class DownloadOutputLines: @unchecked Sendable {
     private let lock = NSLock()
     private var remainder = Data()
     private var http412 = false
+    private var invalidYouTubeCookies = false
 
     var receivedHTTP412: Bool { lock.withLock { http412 } }
+    var receivedInvalidYouTubeCookies: Bool { lock.withLock { invalidYouTubeCookies } }
 
     func consume(_ incoming: Data, atEOF: Bool) -> [String] {
         lock.withLock {
@@ -624,6 +654,12 @@ private nonisolated final class DownloadOutputLines: @unchecked Sendable {
                 $0.hasPrefix("ERROR:") && ($0.contains("HTTP Error 412") || $0.contains("Request is blocked by server (412)"))
             }) {
                 http412 = true
+            }
+            if messages.contains(where: {
+                ($0.hasPrefix("WARNING: [youtube]") || $0.hasPrefix("WARNING: [youtube:"))
+                    && YouTubeCookieRetry.reportsInvalidCookies(in: $0)
+            }) {
+                invalidYouTubeCookies = true
             }
             return messages
         }

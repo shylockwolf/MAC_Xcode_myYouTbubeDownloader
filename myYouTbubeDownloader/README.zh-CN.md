@@ -8,7 +8,7 @@
 
 基于 SwiftUI 和 `yt-dlp` 的 macOS 下载工具。支持批量下载视频、提取 MP3、浏览 YouTube 订阅和每日定时下载。
 
-![版本](https://img.shields.io/badge/version-3.3.3-blue.svg)
+![版本](https://img.shields.io/badge/version-3.3.5-blue.svg)
 ![平台](https://img.shields.io/badge/platform-macOS-lightgrey.svg)
 
 ## 功能
@@ -105,7 +105,8 @@ OAuth 最多并行检查六个频道的上传列表。每检查十个列表以�
 
 - **下载失败**。在 **下载 → 检查器** 中查看 **下载日志**。如果保存失败并留下暂存文件，日志会显示目录位置。
 - **Chrome Cookie 模式或 YouTube 下载要求登录**。在 Chrome 打开 YouTube 确认登录状态。如果日志报告 Cookie 数据库被锁定，退出 Chrome 后再试。
-- **订阅抓取报告 Chrome Cookie 已失效**。抓取失败或返回空列表并且同时出现该警告时，程序最多重读并重试两次，首次等待 5 秒，第二次再等 20 秒。如果仍然失败，在 Chrome 刷新 YouTube 的「订阅内容」并确认已登录，再回应用重试。
+- **YouTube 登录 Cookie 失效**。使用 Chrome Cookie 抓取订阅失败或返回空列表，或者 YouTube 下载失败且尚无媒体产出时，如果 Chrome 有普通浏览窗口，程序会自动刷新 YouTube「订阅内容」标签页，没有该标签页时会打开它。随后等待 5 秒重新读取 Cookie 并重试，仍需重试时再等 20 秒。若警告持续出现，请在 Chrome 确认已登录，并检查能否打开订阅页或播放该视频。
+- **Chrome 自动刷新未完成**。macOS 首次提示时，允许应用控制 Google Chrome。也可以在 **系统设置 → 隐私与安全 → 自动化** 中管理权限。Chrome 未运行或未获控制权限时，程序仍会重新读取 Cookie 并重试。
 - **Google OAuth 授权被拒绝**。如果项目是处于测试状态的外部应用，在 **Google Auth Platform → 受众 → 测试用户** 添加要授权的 Google 账号，再重新连接。 [Google 受众设置](https://support.google.com/cloud/answer/15549945?hl=zh-Hans)
 - **已保存的 OAuth 授权过期**。打开 **授权设置**，点 **重新授权**。处于测试状态的外部项目，其授权和刷新令牌会在七天后过期。 [Google 测试模式说明](https://support.google.com/cloud/answer/15549945?hl=zh-Hans)
 - **等待 Google 授权超时**。从 **授权设置** 重新发起连接，并在三分钟内完成浏览器登录和同意授权。
@@ -122,7 +123,15 @@ OAuth 最多并行检查六个频道的上传列表。每检查十个列表以�
 
 ## 版本历史
 
-### v3.3.3（当前）
+### v3.3.5（当前）
+
+- yt-dlp 报告 YouTube 登录 Cookie 失效并需要重试时，程序会在已打开的 Chrome 普通窗口内自动刷新「订阅内容」页面。首次刷新可能需要 macOS 的「自动化」授权。
+
+### v3.3.4
+
+- YouTube 下载失败、yt-dlp 报告登录 Cookie 失效且还没有生成媒体文件时，程序等 5 秒重新读取 Chrome Cookie 并重试。需要再次重试时，再等 20 秒。
+
+### v3.3.3
 
 - 新增 Chrome Cookie 和 Google OAuth 订阅来源切换。OAuth 通过 YouTube Data API 读取授权账号的订阅频道和近期公开上传。
 
